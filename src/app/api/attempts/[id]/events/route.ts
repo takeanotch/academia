@@ -1,13 +1,13 @@
 import { route, forbidden, bad } from "@/lib/api";
 import { readForm } from "@/lib/upload-server";
 import { sql } from "@/lib/db";
-import { loadAttempt } from "@/lib/attempts";
+import { AI_EVENT_TYPES, loadAttempt } from "@/lib/attempts";
 import { finalizeAttempt } from "@/lib/exams";
 import { emit } from "@/lib/realtime-server";
 import { BUCKET_PRIVATE, uploadFile } from "@/lib/storage";
 
 const VIOLATIONS = new Set(["copy", "cut", "paste", "context_menu", "tab_switch", "blur", "resize", "fullscreen_exit", "shortcut", "camera_denied", "camera_lost", "devtools", "print"]);
-const ALLOWED = new Set([...VIOLATIONS, "snapshot", "fullscreen_enter", "start", "resume", "camera_on", "focus"]);
+const ALLOWED = new Set([...VIOLATIONS, ...AI_EVENT_TYPES, "snapshot", "fullscreen_enter", "start", "resume", "camera_on", "focus"]);
 
 /** Journal de surveillance : infractions anti-triche + captures caméra. */
 export const POST = route(async (req, { params, user }) => {
@@ -21,6 +21,15 @@ export const POST = route(async (req, { params, user }) => {
   if ((req.headers.get("content-type") || "").includes("multipart/form-data")) {
     const form = await readForm(req, user);
     type = String(form.get("type") || "snapshot");
+    // Preuve IA : raison du signalement jointe à la capture
+    const d = form.get("detail");
+    if (typeof d === "string" && d.length < 2000) {
+      try {
+        detail = JSON.parse(d);
+      } catch {
+        detail = null;
+      }
+    }
     const f = form.get("file");
     if (f instanceof File) {
       if (f.size > 2 * 1024 * 1024) throw bad("Capture trop lourde");
@@ -48,7 +57,7 @@ export const POST = route(async (req, { params, user }) => {
     await finalizeAttempt(params.id, "violations");
     autoSubmitted = true;
   }
-  if (VIOLATIONS.has(type) || autoSubmitted || type === "snapshot") {
+  if (VIOLATIONS.has(type) || autoSubmitted || type === "snapshot" || type === "ai_evidence") {
     await emit({ scope: "attempts", ids: [params.id], course_id: a.course_id, exam_id: a.exam_id, user_ids: [a.student_id], event: type });
   }
   return { ok: true, violations, max_violations: max, auto_submitted: autoSubmitted };

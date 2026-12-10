@@ -32,11 +32,24 @@ const EVENT_LABEL: Record<string, string> = {
   devtools: "Outils développeur",
   print: "Impression",
   snapshot: "Capture caméra",
+  ai_no_face: "IA · Aucun visage",
+  ai_multi_face: "IA · Plusieurs personnes",
+  ai_look_away: "IA · Regard détourné",
+  ai_phone: "IA · Téléphone détecté",
+  ai_book: "IA · Livre / document",
+  ai_evidence: "Photo-preuve IA",
+  ai_unavailable: "IA indisponible sur l'appareil",
   start: "Début",
   resume: "Reprise",
   focus: "Retour sur la page",
 };
-const NOT_VIOLATION = ["snapshot", "start", "resume", "fullscreen_enter", "camera_on", "focus"];
+const NOT_VIOLATION = ["snapshot", "start", "resume", "fullscreen_enter", "camera_on", "focus", "ai_evidence"];
+/** Alertes de la surveillance IA : affichées, mais non comptées comme infractions (à vérifier sur les photos). */
+const isAi = (t: string) => t.startsWith("ai_");
+const evidenceReason = (d: unknown) => {
+  const r = (d as { reason?: string } | null)?.reason;
+  return r ? (EVENT_LABEL[r] ?? r).replace(/^IA · /, "") : null;
+};
 const STATUS: Record<string, { label: string; tone: "blue" | "amber" | "green" | "gray" }> = {
   in_progress: { label: "En cours", tone: "blue" },
   submitted: { label: "Déposée", tone: "gray" },
@@ -98,6 +111,7 @@ export default function AttemptReview({ params }: { params: Promise<{ id: string
 
   const snaps = (a.events || []).filter((e) => e.snapshot_url);
   const violations = (a.events || []).filter((e) => !NOT_VIOLATION.includes(e.type));
+  const aiAlerts = violations.filter((e) => isAi(e.type)).length;
   const todo = a.questions.filter((q) => stateOf(q) === "todo").length;
   const status = STATUS[a.status] ?? STATUS.submitted;
 
@@ -262,9 +276,14 @@ export default function AttemptReview({ params }: { params: Promise<{ id: string
               {side === "watch" ? (
                 violations.length ? (
                   <ol className="space-y-2.5">
+                    {aiAlerts > 0 && (
+                      <li className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                        Dont {aiAlerts} alerte{aiAlerts > 1 ? "s" : ""} IA (en orange) : non comptées comme infractions, à vérifier sur les photos-preuves de l&apos;onglet Caméra.
+                      </li>
+                    )}
                     {violations.map((e) => (
                       <li key={e.id} className="flex items-center gap-2.5 text-sm">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" />
+                        <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isAi(e.type) ? "bg-amber-500" : "bg-red-500")} />
                         <span className="flex-1 truncate">{EVENT_LABEL[e.type] ?? e.type}</span>
                         <span className="text-xs text-faint tabular">{fmtTime(e.created_at)}</span>
                       </li>
@@ -281,6 +300,9 @@ export default function AttemptReview({ params }: { params: Promise<{ id: string
                     <button key={s.id} onClick={() => setZoom(s.snapshot_url)} className="group relative overflow-hidden rounded-md">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={s.snapshot_url!} alt="" className="aspect-[4/3] w-full object-cover transition group-hover:opacity-80" />
+                      {s.type === "ai_evidence" && (
+                        <span className="absolute inset-x-0 top-0 truncate bg-red-600/85 px-1 text-[10px] font-medium text-white">{evidenceReason(s.detail) ?? "Alerte IA"}</span>
+                      )}
                       <span className="absolute inset-x-0 bottom-0 bg-black/50 px-1 text-[10px] text-white tabular">{fmtTime(s.created_at)}</span>
                     </button>
                   ))}

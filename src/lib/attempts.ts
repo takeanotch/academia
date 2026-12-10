@@ -65,7 +65,9 @@ export function seededShuffle<T>(arr: T[], seed: string): T[] {
 /* ───────── Test « d'abord dans le navigateur » ───────── */
 
 export const VIOLATION_TYPES = new Set(["copy", "cut", "paste", "context_menu", "tab_switch", "blur", "resize", "fullscreen_exit", "shortcut", "camera_denied", "camera_lost", "devtools", "print"]);
-export const EVENT_TYPES = new Set([...VIOLATION_TYPES, "snapshot", "fullscreen_enter", "start", "resume", "camera_on", "focus"]);
+/** Signalements de la surveillance IA : enregistrés et montrés à l'enseignant, mais pas comptés comme infractions (pas de dépôt automatique sur un faux positif). */
+export const AI_EVENT_TYPES = new Set(["ai_no_face", "ai_multi_face", "ai_look_away", "ai_phone", "ai_book", "ai_evidence", "ai_unavailable"]);
+export const EVENT_TYPES = new Set([...VIOLATION_TYPES, ...AI_EVENT_TYPES, "snapshot", "fullscreen_enter", "start", "resume", "camera_on", "focus"]);
 
 export type AnswerIn = { question_id: string; answer: unknown };
 export type EventIn = { type: string; detail?: unknown; at?: number };

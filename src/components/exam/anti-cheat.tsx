@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, ClipboardPaste, Copy, Eye, Keyboard, Lock, Maximize, Monitor, MousePointerClick, ScanEye } from "lucide-react";
+import { Camera, ClipboardPaste, Copy, Eye, Keyboard, Lock, Maximize, Monitor, MousePointerClick, ScanEye, ScanFace } from "lucide-react";
 import { Input, Switch } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +14,7 @@ export type AntiCheat = {
   require_fullscreen?: boolean;
   camera?: boolean;
   camera_interval_sec?: number;
+  ai_proctoring?: boolean;
   max_violations?: number;
   one_question_per_page?: boolean;
   lock_navigation?: boolean;
@@ -28,6 +29,12 @@ export const AC_OPTIONS: { key: keyof AntiCheat; label: string; desc: string; ic
   { key: "detect_resize", label: "Détecter le redimensionnement", desc: "Signale la réduction de la fenêtre / écran partagé", icon: <Monitor /> },
   { key: "require_fullscreen", label: "Plein écran obligatoire", desc: "Le test se bloque tant que le plein écran n'est pas réactivé", icon: <Maximize /> },
   { key: "camera", label: "Surveillance caméra", desc: "Captures périodiques de la webcam, visibles par l'enseignant", icon: <Camera /> },
+  {
+    key: "ai_proctoring",
+    label: "Surveillance IA",
+    desc: "Analyse la caméra sur l'appareil : absence ou plusieurs visages, regard détourné, téléphone, livre (photo-preuve à chaque alerte)",
+    icon: <ScanFace />,
+  },
   { key: "one_question_per_page", label: "Une question par page", desc: "Affichage question par question", icon: <Eye /> },
   { key: "lock_navigation", label: "Navigation verrouillée", desc: "Impossible de revenir aux questions précédentes", icon: <Lock /> },
 ];
@@ -53,11 +60,20 @@ export const AC_PRESETS: { id: string; label: string; desc: string; value: AntiC
       detect_resize: true,
       require_fullscreen: true,
       camera: true,
+      ai_proctoring: true,
       camera_interval_sec: 60,
       max_violations: 5,
     },
   },
 ];
+
+/** La surveillance IA a besoin de la caméra : l'une active l'autre, couper la caméra coupe l'IA. */
+function toggle(value: AntiCheat, key: keyof AntiCheat, on: boolean): AntiCheat {
+  const next = { ...value, [key]: on };
+  if (key === "ai_proctoring" && on) next.camera = true;
+  if (key === "camera" && !on) next.ai_proctoring = false;
+  return next;
+}
 
 export const activeRules = (ac: AntiCheat) => AC_OPTIONS.filter((o) => Boolean(ac[o.key])).length;
 
@@ -92,7 +108,7 @@ export function AntiCheatPanel({ value, onChange, compact }: { value: AntiCheat;
               <div className="text-sm font-medium">{x.label}</div>
               {!compact && <div className="text-xs text-muted">{x.desc}</div>}
             </div>
-            <Switch checked={Boolean(value[x.key])} onChange={(v) => onChange({ ...value, [x.key]: v })} />
+            <Switch checked={Boolean(value[x.key])} onChange={(v) => onChange(toggle(value, x.key, v))} />
           </div>
         ))}
       </div>

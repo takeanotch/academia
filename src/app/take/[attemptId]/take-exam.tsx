@@ -28,6 +28,8 @@ import { Modal } from "@/components/ui/overlay";
 import { Spinner } from "@/components/ui/feedback";
 import { useToast } from "@/components/ui/toast";
 import { LogoMark } from "@/components/logo";
+import { useAiProctor } from "@/components/exam/use-ai-proctor";
+import { FLAG_LABEL, type Flag } from "@/components/exam/ai-proctor";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AnswerView, QuestionAttachment, type AttemptPayload, type AttemptQuestion } from "@/components/exam/answer-view";
 import { api, ApiError, navStart } from "@/lib/client";
@@ -44,6 +46,7 @@ type Settings = {
   require_fullscreen?: boolean;
   camera?: boolean;
   camera_interval_sec?: number;
+  ai_proctoring?: boolean;
   max_violations?: number;
   one_question_per_page?: boolean;
   lock_navigation?: boolean;
@@ -58,6 +61,7 @@ const RULES: { key: keyof Settings; label: string }[] = [
   { key: "detect_resize", label: "Redimensionnement surveillé" },
   { key: "require_fullscreen", label: "Plein écran obligatoire" },
   { key: "camera", label: "Caméra activée (captures périodiques)" },
+  { key: "ai_proctoring", label: "Surveillance IA de la caméra (visage, regard, téléphone, livre)" },
   { key: "lock_navigation", label: "Pas de retour aux questions précédentes" },
 ];
 
@@ -545,6 +549,46 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     const timers = times.map((ms) => setTimeout(snap, ms));
     return () => timers.forEach(clearTimeout);
   }, [started, inProgress, settings.camera, camState, attemptId, data?.deadline_at]);
+
+  /* ───────── Surveillance IA (analyse sur l'appareil, rien n'est envoyé sauf la photo-preuve) ───────── */
+  const evidenceSent = useRef(0);
+  const sendEvidence = useCallback(
+    (flag: Flag) => {
+      const v = videoRef.current;
+      // Au plus 12 photos-preuves par tentative (stockage et réseau limités)
+      if (!v || !v.videoWidth || finished.current || evidenceSent.current >= 12) return;
+      evidenceSent.current++;
+      const c = document.createElement("canvas");
+      c.width = 320;
+      c.height = Math.round((320 * v.videoHeight) / v.videoWidth);
+      c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
+      c.toBlob(
+        (b) => {
+          if (!b) return;
+          const fd = new FormData();
+          fd.append("type", "ai_evidence");
+          fd.append("detail", JSON.stringify({ reason: flag.type, ...flag.detail }));
+          fd.append("file", b, "ai.jpg");
+          fetch(`/api/attempts/${attemptId}/events`, { method: "POST", body: fd }).catch(() => {});
+        },
+        "image/jpeg",
+        0.6
+      );
+    },
+    [attemptId]
+  );
+
+  useAiProctor(
+    videoRef,
+    started && inProgress && !!settings.camera && !!settings.ai_proctoring && camState === "on",
+    (flag) => {
+      if (finished.current) return;
+      report(flag.type, flag.detail); // journal (envoyé avec la copie de secours), non compté comme infraction
+      sendEvidence(flag);
+      toast.warning(FLAG_LABEL[flag.type], "Alerte de surveillance enregistrée pour l'enseignant.");
+    },
+    (error) => report("ai_unavailable", { error })
+  );
 
   useEffect(() => () => streamRef.current?.getTracks().forEach((t) => t.stop()), []);
 

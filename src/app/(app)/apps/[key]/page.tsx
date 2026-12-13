@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { EmptyState, PageLoader } from "@/components/ui/feedback";
 import { AppIcon } from "@/components/apps/app-icon";
 import { CmdTerminal } from "@/components/apps/cmd/cmd-terminal";
+import { LaptopApp } from "@/components/apps/laptop/laptop-app";
 import { useUser } from "@/components/shell/app-shell";
 import { useQuery } from "@/hooks/use-query";
 import type { AppDef } from "@/lib/apps";
@@ -15,6 +16,7 @@ import type { AppDef } from "@/lib/apps";
 /** Composant de chaque application (clé du catalogue → composant). */
 const APP_COMPONENTS: Record<string, ComponentType<{ username: string; appKey: string }>> = {
   cmd: CmdTerminal,
+  laptop: LaptopApp,
 };
 
 export default function AppPage({ params }: { params: Promise<{ key: string }> }) {

@@ -1,18 +1,37 @@
-import { redirect } from "next/navigation";
-import { getCurrentUser } from "@/lib/auth";
-import { getSetting } from "@/lib/db";
-import { disabledFeatures } from "@/lib/features";
+"use client";
+
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { AppShell } from "@/components/shell/app-shell";
 import { RealtimeProvider } from "@/components/realtime-provider";
+import { PageLoader } from "@/components/ui/feedback";
+import { ErrorScreen } from "@/components/error-screen";
+import { homeFor, type Role } from "@/lib/auth/jwt";
+import { useSession } from "@/lib/session";
 
-export const dynamic = "force-dynamic";
+/** Accès par préfixe de route (l'admin a toujours accès) : reprend les anciennes règles du middleware. */
+const RULES: { prefix: string; roles: Role[] }[] = [
+  { prefix: "/dashboard/users", roles: ["admin"] },
+  { prefix: "/dashboard/settings", roles: ["admin"] },
+  { prefix: "/dashboard/features", roles: ["admin"] },
+  { prefix: "/dashboard/surveillance-ia", roles: ["admin"] },
+  { prefix: "/dashboard/monitoring", roles: ["admin"] },
+  { prefix: "/dashboard/apps", roles: ["admin"] },
+  { prefix: "/dashboard", roles: ["admin", "teacher"] },
+  { prefix: "/student", roles: ["admin", "student"] },
+];
 
-export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  // Session et paramètres de l'école en parallèle (un aller-retour vers la base au lieu de deux)
-  const [user, school] = await Promise.all([getCurrentUser(), getSetting<{ name?: string; short_name?: string; academic_year?: string }>("school")]);
-  if (!user) redirect("/login");
-  const disabled = await disabledFeatures(user);
-  if (user.must_change_password) redirect("/change-password");
+export default function AppLayout() {
+  const { pathname, search } = useLocation();
+  const { loading, error, user, school, disabled, reload } = useSession();
+
+  if (loading) return <PageLoader />;
+  if (error && !user) return <ErrorScreen reset={() => void reload()} />;
+  if (!user) return <Navigate to={`/login?next=${encodeURIComponent(pathname + search)}`} replace />;
+  if (user.must_change_password) return <Navigate to="/change-password" replace />;
+
+  const rule = RULES.find((r) => pathname === r.prefix || pathname.startsWith(r.prefix + "/"));
+  if (rule && user.role !== "admin" && !rule.roles.includes(user.role)) return <Navigate to={homeFor(user.role)} replace />;
+
   const shellUser = {
     id: user.id,
     full_name: user.full_name,
@@ -23,14 +42,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     role: user.role,
     avatar_url: user.avatar_url,
   };
-  const shellSchool = { name: school.name || "Academia", year: school.academic_year || "" };
-  // Même mise en page (barre latérale) pour tous les rôles ; le contenu de la navigation dépend du rôle.
-  const Shell = AppShell;
   return (
     <RealtimeProvider user={{ id: user.id, name: user.full_name, role: user.role }}>
-      <Shell user={shellUser} school={shellSchool} disabled={disabled}>
-        {children}
-      </Shell>
+      <AppShell user={shellUser} school={school} disabled={disabled}>
+        <Outlet />
+      </AppShell>
     </RealtimeProvider>
   );
 }

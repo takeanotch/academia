@@ -11,7 +11,7 @@ export interface AppDef {
   name: string;
   description: string;
   /** Nom d'icône lucide (voir components/apps/app-icon.tsx). */
-  icon: "terminal" | "app";
+  icon: "terminal" | "laptop" | "app";
   color: string;
   category: string;
 }
@@ -23,6 +23,14 @@ export const APPS: AppDef[] = [
     description: "Simulateur fidèle de l'invite de commandes Windows (cmd.exe) : dossiers, fichiers, réseau, scripts .bat… sans risque pour l'ordinateur.",
     icon: "terminal",
     color: "#0b2a5b",
+    category: "Informatique",
+  },
+  {
+    key: "laptop",
+    name: "Assemble ton laptop",
+    description: "Jeu 3D : monte et démonte un laptop ou un PC pièce par pièce, puis allume-le. Avec visualiseurs de composants et de périphériques, fiches de cours et quiz.",
+    icon: "laptop",
+    color: "#ff4f00",
     category: "Informatique",
   },
 ];

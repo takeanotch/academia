@@ -1,21 +1,12 @@
+"use client";
+
+import { Outlet } from "react-router-dom";
 import { LogoMark } from "@/components/logo";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { getSetting, ensureSchema } from "@/lib/db";
+import { useSession } from "@/lib/session";
 
-export const dynamic = "force-dynamic";
-
-async function schoolName() {
-  try {
-    await ensureSchema();
-    const s = await getSetting<{ name?: string; academic_year?: string }>("school");
-    return { name: s.name || "Academia", year: s.academic_year || "" };
-  } catch {
-    return { name: "Academia", year: "" };
-  }
-}
-
-export default async function AuthLayout({ children }: { children: React.ReactNode }) {
-  const school = await schoolName();
+export default function AuthLayout() {
+  const { school } = useSession();
   return (
     <div className="flex min-h-screen flex-col bg-bg">
       <header className="flex items-center justify-end p-4">
@@ -28,7 +19,9 @@ export default async function AuthLayout({ children }: { children: React.ReactNo
             <div className="mt-3 text-base font-semibold">{school.name}</div>
             {school.year && <div className="text-xs text-muted">Année académique {school.year}</div>}
           </div>
-          <div className="card p-7">{children}</div>
+          <div className="card p-7">
+            <Outlet />
+          </div>
         </div>
       </main>
       <footer className="pb-6 text-center text-xs text-faint">© {new Date().getFullYear()} {school.name}</footer>

@@ -17,7 +17,32 @@ type Opts = {
   invalidate?: boolean;
   /** Progression de l'envoi des fichiers volumineux (0 → 100). */
   onUploadProgress?: (pct: number) => void;
+  /** Délai maximal en ms avant d'abandonner la requête (défaut : 25 s, 120 s avec fichiers). Évite qu'une connexion faible bloque l'app. */
+  timeout?: number;
 };
+
+/** Combine le signal de l'appelant avec un délai maximal. */
+function withTimeout(signal: AbortSignal | undefined, ms: number) {
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const t = setTimeout(() => {
+    timedOut = true;
+    ctrl.abort();
+  }, ms);
+  const onAbort = () => ctrl.abort();
+  if (signal) {
+    if (signal.aborted) ctrl.abort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    signal: ctrl.signal,
+    timedOut: () => timedOut,
+    done: () => {
+      clearTimeout(t);
+      signal?.removeEventListener("abort", onAbort);
+    },
+  };
+}
 
 /**
  * Au-delà de ce seuil, un fichier part directement du navigateur vers Supabase Storage :
@@ -60,36 +85,51 @@ export async function prepareForm(form: FormData, onProgress?: (pct: number) => 
   return out;
 }
 
-/** Appel API côté client avec gestion d'erreurs uniforme. */
+/** Appel API côté client avec gestion d'erreurs uniforme et délai maximal (une connexion faible ne bloque jamais l'app). */
 export async function api<T = unknown>(url: string, opts: Opts = {}): Promise<T> {
   const method = opts.method ?? (opts.body !== undefined || opts.form ? "POST" : "GET");
-  const init: RequestInit = { method, signal: opts.signal, credentials: "same-origin", cache: "no-store" };
+  const init: RequestInit = { method, credentials: "same-origin", cache: "no-store" };
   if (opts.form) init.body = await prepareForm(opts.form, opts.onUploadProgress);
   else if (opts.body !== undefined) {
     init.body = JSON.stringify(opts.body);
     init.headers = { "Content-Type": "application/json" };
   }
-  let res: Response;
+  const guard = withTimeout(opts.signal, opts.timeout ?? (opts.form ? 120_000 : 25_000));
+  init.signal = guard.signal;
   try {
-    res = await fetch(url, init);
-  } catch {
-    // Requête qui n'a pas pu partir ou aboutir : message simple (statut 503 = « réseau », réessayable)
-    throw new ApiError(503, networkMessage());
+    let res: Response;
+    try {
+      res = await fetch(url, init);
+    } catch {
+      // Abandon voulu par l'appelant : on le laisse remonter tel quel
+      if (opts.signal?.aborted && !guard.timedOut()) throw new DOMException("Aborted", "AbortError");
+      // Requête qui n'a pas pu partir ou aboutir (ou délai dépassé) : statut 503/408 = « réseau », réessayable
+      throw new ApiError(guard.timedOut() ? 408 : 503, networkMessage());
+    }
+    if (res.status === 401 && typeof window !== "undefined" && !url.startsWith("/api/auth")) {
+      window.location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
+      throw new ApiError(401, "Session expirée");
+    }
+    const type = res.headers.get("content-type") || "";
+    try {
+      if (!res.ok) {
+        const j = type.includes("json") ? await res.json().catch(() => ({})) : {};
+        // Serveur injoignable, passerelle expirée… : même message simple
+        if (!j.error && [0, 408, 502, 503, 504].includes(res.status)) throw new ApiError(res.status, networkMessage());
+        throw new ApiError(res.status, j.error || `Erreur ${res.status}`, j.details);
+      }
+      if (method !== "GET" && opts.invalidate !== false) invalidateAll();
+      if (type.includes("json")) return (await res.json()) as T;
+      return (await res.blob()) as unknown as T;
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      // Coupure ou délai pendant la lecture de la réponse
+      if (opts.signal?.aborted && !guard.timedOut()) throw e;
+      throw new ApiError(guard.timedOut() ? 408 : 503, networkMessage());
+    }
+  } finally {
+    guard.done();
   }
-  if (res.status === 401 && typeof window !== "undefined" && !url.startsWith("/api/auth")) {
-    window.location.href = `/login?next=${encodeURIComponent(location.pathname)}`;
-    throw new ApiError(401, "Session expirée");
-  }
-  const type = res.headers.get("content-type") || "";
-  if (!res.ok) {
-    const j = type.includes("json") ? await res.json().catch(() => ({})) : {};
-    // Serveur injoignable, passerelle expirée… : même message simple
-    if (!j.error && [0, 408, 502, 503, 504].includes(res.status)) throw new ApiError(res.status, networkMessage());
-    throw new ApiError(res.status, j.error || `Erreur ${res.status}`, j.details);
-  }
-  if (method !== "GET" && opts.invalidate !== false) invalidateAll();
-  if (type.includes("json")) return res.json();
-  return (await res.blob()) as unknown as T;
 }
 
 /** Message affiché quand la connexion pose problème. */

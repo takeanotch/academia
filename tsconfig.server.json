@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": ["node"],
+    "paths": {
+      "@/*": ["./src/*"],
+      "server-only": ["./server/shims/server-only.ts"],
+      "next/headers": ["./server/shims/headers.ts"],
+      "next/server": ["./server/shims/next-server.ts"]
+    }
+  },
+  "include": ["server/**/*.ts", "src/lib/**/*.ts"]
+}

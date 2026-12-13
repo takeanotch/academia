@@ -3,38 +3,56 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
+    "dev": "concurrently -k -n api,web -c blue,green \"npm:dev:server\" \"npm:dev:client\"",
+    "dev:server": "tsx watch --env-file-if-exists=.env --tsconfig tsconfig.server.json server/index.ts",
+    "dev:client": "vite",
+    "build": "vite build",
+    "start": "tsx --env-file-if-exists=.env --tsconfig tsconfig.server.json server/index.ts",
+    "gen:routes": "node scripts/gen-routes.mjs",
     "typecheck": "tsc --noEmit",
-    "postinstall": "node scripts/setup-mediapipe.mjs"
+    "postinstall": "node scripts/setup-mediapipe.mjs",
+    "loadtest": "tsx --env-file-if-exists=.env --tsconfig tsconfig.server.json scripts/loadtest.ts",
+    "loadtest:cleanup": "tsx --env-file-if-exists=.env --tsconfig tsconfig.server.json scripts/loadtest.ts --cleanup"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.1.0",
+    "@fontsource/russo-one": "^5.1.0",
+    "@hono/node-server": "^1.13.0",
     "@mediapipe/tasks-vision": "^1.3.0",
     "@supabase/supabase-js": "^2.49.4",
     "bcryptjs": "^3.0.2",
     "clsx": "^2.1.1",
     "exceljs": "^4.4.0",
+    "hono": "^4.6.0",
     "jose": "^6.0.11",
     "lucide-react": "^0.511.0",
-    "next": "^15.5.4",
     "nodemailer": "^7.0.3",
     "postgres": "^3.4.7",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "react-icons": "^5.5.0",
-    "server-only": "^0.0.1",
+    "react-router-dom": "^7.1.0",
+    "three": "0.128.0",
+    "tsx": "^4.19.0",
     "web-push": "^3.6.7",
     "zod": "^3.25.28"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.1.8",
+    "@tailwindcss/vite": "^4.1.8",
     "@types/node": "^22.15.21",
     "@types/nodemailer": "^6.4.17",
     "@types/react": "^19.1.5",
     "@types/react-dom": "^19.1.5",
     "@types/web-push": "^3.6.4",
+    "@vitejs/plugin-react": "^4.3.0",
+    "concurrently": "^9.0.0",
     "tailwindcss": "^4.1.8",
-    "typescript": "^5.8.3"
+    "typescript": "^5.8.3",
+    "vite": "^6.0.0"
+  },
+  "description": "Academia : Hono (API) + React (Vite) + Supabase",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
   }
 }

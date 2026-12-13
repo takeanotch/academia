@@ -1,6 +1,6 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
-import { cache } from "react";
+import { requestCache } from "../../../server/shims/request-cache";
 import { sql, ensureSchema, hashPasswordDb, verifyPasswordDb, withDbRetry } from "../db";
 import { publicUrl } from "../storage";
 import { SESSION_COOKIE, SESSION_DAYS, signSession, verifySession, type Role } from "./jwt";
@@ -68,7 +68,7 @@ export async function destroySession() {
 }
 
 /** Utilisateur courant (vérifié en base : session active + compte actif). Mis en cache par requête. */
-export const getCurrentUser = cache(async (): Promise<SessionUser | null> => {
+export const getCurrentUser = requestCache(async (): Promise<SessionUser | null> => {
   const jar = await cookies();
   const claims = await verifySession(jar.get(SESSION_COOKIE)?.value);
   if (!claims) return null;

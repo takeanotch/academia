@@ -1,5 +1,6 @@
 import {
   AppWindow,
+  Activity,
   Blocks,
   BarChart3,
   Bell,
@@ -95,6 +96,7 @@ export function navFor(role: Role): NavSection[] {
         { href: "/dashboard/apps", label: "Accès aux applications", icon: Blocks },
         { href: "/dashboard/features", label: "Fonctionnalités", icon: ToggleRight },
         { href: "/dashboard/surveillance-ia", label: "Surveillance IA (démo)", icon: ScanFace },
+        { href: "/dashboard/monitoring", label: "Charge du serveur", icon: Activity },
         { href: "/dashboard/settings", label: "Paramètres", icon: Settings },
       ],
     });
@@ -128,4 +130,5 @@ export const CRUMBS: Record<string, string> = {
   groups: "Groupes",
   features: "Fonctionnalités",
   "surveillance-ia": "Surveillance IA",
+  monitoring: "Charge du serveur",
 };

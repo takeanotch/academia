@@ -33,6 +33,8 @@ import { FLAG_LABEL, type Flag } from "@/components/exam/ai-proctor";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AnswerView, QuestionAttachment, type AttemptPayload, type AttemptQuestion } from "@/components/exam/answer-view";
 import { api, ApiError, navStart } from "@/lib/client";
+import { queueEvidence, resumeEvidence } from "@/lib/evidence-queue";
+import { warmOfflineCache } from "@/lib/offline";
 import { cn, fileSize, fmtDateTime, fmtScore } from "@/lib/utils";
 import { FileChip } from "@/components/file-icon";
 
@@ -97,8 +99,32 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
 
   const load = useCallback(async () => {
     try {
-      const d = await api<AttemptPayload>(`/api/attempts/${attemptId}`);
-      offset.current = new Date(d.server_now).getTime() - Date.now();
+      let d: AttemptPayload;
+      const payloadKey = `attempt:${attemptId}:payload`;
+      try {
+        d = await api<AttemptPayload>(`/api/attempts/${attemptId}`);
+        offset.current = new Date(d.server_now).getTime() - Date.now();
+        // Copie locale du sujet : permet de recharger la page même sans réseau
+        try {
+          if (d.status === "in_progress") localStorage.setItem(payloadKey, JSON.stringify({ d, offset: offset.current }));
+          else localStorage.removeItem(payloadKey);
+        } catch {
+          /* ignore */
+        }
+      } catch (e) {
+        let cached: { d: AttemptPayload; offset: number } | null = null;
+        try {
+          cached = JSON.parse(localStorage.getItem(payloadKey) || "null");
+        } catch {
+          /* ignore */
+        }
+        // Sans réseau : on reprend le sujet gardé sur l'appareil (l'horloge reste calée sur celle du serveur)
+        if (cached?.d && e instanceof ApiError && (e.status === 503 || e.status === 408)) {
+          d = cached.d;
+          offset.current = cached.offset;
+          setOnline(false);
+        } else throw e;
+      }
       setData(d);
       setViolations(d.violations);
       const a: Record<string, unknown> = {};
@@ -126,6 +152,16 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   useEffect(() => {
     load();
   }, [load]);
+
+  // Captures de surveillance restées sur l'appareil (coupure ou page rechargée) : renvoi automatique
+  useEffect(() => {
+    void resumeEvidence(attemptId);
+  }, [attemptId]);
+
+  // Une fois le sujet chargé : mise en cache de l'application pour pouvoir la recharger sans réseau
+  useEffect(() => {
+    if (data?.status === "in_progress") warmOfflineCache();
+  }, [data?.status]);
 
   const settings: Settings = (data?.settings as Settings) || {};
   const settingsRef = useRef<Settings>(settings);
@@ -191,6 +227,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     try {
       const r = await api<{ violations: number; auto_submitted: boolean }>(`/api/attempts/${attemptId}/sync`, {
         invalidate: false,
+        timeout: 60_000,
         body: { answers: entries.map(([question_id, answer]) => ({ question_id, answer: answer ?? null })), events },
       });
       eventQueue.current = eventQueue.current.slice(events.length);
@@ -314,6 +351,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       try {
         const all = { ...answersRef.current, ...pending.current };
         const r = await api<{ already?: boolean; late_seconds?: number | null }>(`/api/attempts/${attemptId}/submit`, {
+          timeout: 90_000,
           body: {
             reason,
             answers: Object.entries(all).map(([question_id, answer]) => ({ question_id, answer: answer ?? null })),
@@ -327,6 +365,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
           localStorage.removeItem(localKey);
           localStorage.removeItem(submitKey);
           localStorage.removeItem(eventsKey);
+          localStorage.removeItem(`attempt:${attemptId}:payload`);
         } catch {
           /* ignore */
         }
@@ -537,10 +576,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       c.toBlob(
         (b) => {
           if (!b) return;
-          const fd = new FormData();
-          fd.append("type", "snapshot");
-          fd.append("file", b, "snap.jpg");
-          fetch(`/api/attempts/${attemptId}/events`, { method: "POST", body: fd }).catch(() => {});
+          queueEvidence(attemptId, "snapshot", b);
         },
         "image/jpeg",
         0.6
@@ -565,11 +601,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       c.toBlob(
         (b) => {
           if (!b) return;
-          const fd = new FormData();
-          fd.append("type", "ai_evidence");
-          fd.append("detail", JSON.stringify({ reason: flag.type, ...flag.detail }));
-          fd.append("file", b, "ai.jpg");
-          fetch(`/api/attempts/${attemptId}/events`, { method: "POST", body: fd }).catch(() => {});
+          queueEvidence(attemptId, "ai_evidence", b, { reason: flag.type, ...flag.detail });
         },
         "image/jpeg",
         0.6

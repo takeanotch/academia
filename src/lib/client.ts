@@ -62,7 +62,6 @@ export async function stageFile(file: File, onProgress?: (pct: number) => void) 
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", sign.url);
     xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
-    xhr.setRequestHeader("x-upsert", "false");
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress?.(Math.round((e.loaded / e.total) * 100));
     xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new ApiError(xhr.status, "Échec de l'envoi du fichier vers le stockage")));
     xhr.onerror = () => reject(new ApiError(503, networkMessage()));

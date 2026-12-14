@@ -21,6 +21,8 @@ import {
   RotateCcw,
   Send,
   ShieldCheck,
+  Timer,
+  Wifi,
   WifiOff,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,6 +39,7 @@ import { queueEvidence, resumeEvidence } from "@/lib/evidence-queue";
 import { warmOfflineCache } from "@/lib/offline";
 import { cn, fileSize, fmtDateTime, fmtScore } from "@/lib/utils";
 import { FileChip } from "@/components/file-icon";
+import { fmtSeconds, noGoingBack, onePerPage, perQuestionTimer, questionSeconds, totalSeconds, type ExamFlow } from "@/lib/exam-flow";
 
 type Settings = {
   block_copy?: boolean;
@@ -50,9 +53,7 @@ type Settings = {
   camera_interval_sec?: number;
   ai_proctoring?: boolean;
   max_violations?: number;
-  one_question_per_page?: boolean;
-  lock_navigation?: boolean;
-};
+} & ExamFlow;
 
 const RULES: { key: keyof Settings; label: string }[] = [
   { key: "block_copy", label: "Copier / couper désactivé" },
@@ -64,7 +65,6 @@ const RULES: { key: keyof Settings; label: string }[] = [
   { key: "require_fullscreen", label: "Plein écran obligatoire" },
   { key: "camera", label: "Caméra activée (captures périodiques)" },
   { key: "ai_proctoring", label: "Surveillance IA de la caméra (visage, regard, téléphone, livre)" },
-  { key: "lock_navigation", label: "Pas de retour aux questions précédentes" },
 ];
 
 /** Copie de secours toutes les 2 min 30 (+ 0 à 60 s selon l'étudiant). */
@@ -81,6 +81,8 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   const [started, setStarted] = useState(false);
   const [page, setPage] = useState(0);
   const [maxPage, setMaxPage] = useState(0);
+  /** Début de la question affichée (heure du serveur), pour le minuteur par question */
+  const [qStart, setQStart] = useState<number | null>(null);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
   const [violations, setViolations] = useState(0);
   const [fsLost, setFsLost] = useState(false);
@@ -89,6 +91,9 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   const [now, setNow] = useState(Date.now());
   const [camState, setCamState] = useState<"off" | "on" | "denied">("off");
   const [online, setOnline] = useState(true);
+  /** Connexion lente : signal du navigateur (2G, latence élevée) ou envoi/ping mesuré trop long */
+  const [weakNav, setWeakNav] = useState(false);
+  const [weakMeasured, setWeakMeasured] = useState(false);
   const [queuedSubmit, setQueuedSubmit] = useState<null | "submit" | "timeout">(null);
   const offset = useRef(0);
   const pending = useRef<Record<string, unknown>>({});
@@ -224,6 +229,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     inFlight.current = true;
     pending.current = {};
     setSaveState("saving");
+    const t0 = Date.now();
     try {
       const r = await api<{ violations: number; auto_submitted: boolean }>(`/api/attempts/${attemptId}/sync`, {
         invalidate: false,
@@ -235,6 +241,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       lastBackup.current = Date.now();
       setSaveState("saved");
       setOnline(true);
+      setWeakMeasured(Date.now() - t0 > 6000);
       setViolations(r.violations);
       if (r.auto_submitted) {
         finished.current = true;
@@ -314,6 +321,55 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       document.removeEventListener("visibilitychange", onHide);
     };
   }, [attemptId]);
+
+  // Qualité du réseau annoncée par le navigateur (Chrome/Android) : 2G, latence très élevée…
+  useEffect(() => {
+    const c = (navigator as Navigator & { connection?: EventTarget & { effectiveType?: string; rtt?: number; downlink?: number } }).connection;
+    if (!c) return;
+    const check = () => setWeakNav(c.effectiveType === "slow-2g" || c.effectiveType === "2g" || (c.rtt ?? 0) >= 1500 || (c.downlink != null && c.downlink > 0 && c.downlink < 0.15));
+    check();
+    c.addEventListener("change", check);
+    return () => c.removeEventListener("change", check);
+  }, []);
+
+  // Hors ligne : petit test de connexion toutes les ~15 s (route sans base de données) pour savoir
+  // dès que le réseau revient, puis envoi de la copie de secours en attente.
+  useEffect(() => {
+    if (online && saveState !== "error") return;
+    if (!started || !inProgress) return;
+    let stop = false;
+    const probe = async () => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      const t0 = Date.now();
+      try {
+        const r = await fetch(`/api/health?t=${t0}`, { cache: "no-store", signal: ctrl.signal });
+        if (stop || !r.ok) return;
+        setWeakMeasured(Date.now() - t0 > 3000);
+        setOnline(true);
+        if (Object.keys(pending.current).length || eventQueue.current.length) backup();
+        else setSaveState("idle");
+      } catch {
+        /* toujours hors ligne */
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    const t = setInterval(probe, 12_000 + Math.floor(Math.random() * 6000));
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [online, saveState, started, inProgress, backup]);
+
+  const net: "online" | "weak" | "offline" = !online || saveState === "error" ? "offline" : weakNav || weakMeasured ? "weak" : "online";
+  const prevNet = useRef(net);
+  useEffect(() => {
+    if (!started || !inProgress || prevNet.current === net) return;
+    if (net === "weak") toast.warning("Connexion faible", "Continuez normalement : vos réponses restent gardées sur cet appareil.");
+    else if (net === "online" && prevNet.current === "offline") toast.success("Connexion rétablie", "Vos réponses sont de nouveau envoyées.");
+    prevNet.current = net;
+  }, [net, started, inProgress, toast]);
 
   /* ───────── Journal d'infractions (compté sur l'appareil, envoyé avec les copies) ───────── */
   const lastEvent = useRef<Record<string, number>>({});
@@ -429,8 +485,9 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     if (started && inProgress && remaining === 0 && !finished.current) {
       finished.current = true;
       toast.warning("Temps écoulé", "Votre copie est déposée automatiquement.");
-      // 0 à 20 s au hasard : les 700 copies n'arrivent pas toutes dans la même seconde
-      setTimeout(() => submit("timeout"), Math.floor(Math.random() * 20_000));
+      // 0 à 45 s au hasard : les copies n'arrivent pas toutes dans la même seconde
+      // (tolérance du serveur : 90 s, la copie n'est donc pas marquée en retard)
+      setTimeout(() => submit("timeout"), Math.floor(Math.random() * 45_000));
     }
   }, [remaining, started, inProgress, submit, toast]);
 
@@ -641,6 +698,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       }
     }
     report(Object.keys(answers).length ? "resume" : "start");
+    if (qTimer && qStart === null) setQStart(Date.now() + offset.current);
     setStarted(true);
   };
 
@@ -652,18 +710,76 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     return !(v === undefined || v === null || v === "" || (Array.isArray(v) && !v.length));
   };
   const answeredCount = questions.filter(isAnswered).length;
-  const perPage = settings.one_question_per_page || settings.lock_navigation;
+  const perPage = onePerPage(settings);
+  const lockBack = noGoingBack(settings);
+  const qTimer = perQuestionTimer(settings);
   const visibleQs = perPage ? questions.slice(page, page + 1) : questions;
   const unansweredRequired = questions.filter((q) => q.required && !isAnswered(q));
+  const serverNow = () => Date.now() + offset.current;
 
   const goto = (p: number) => {
-    if (settings.lock_navigation && p < maxPage) return;
+    if (lockBack && p < maxPage) return;
     setPage(p);
     setMaxPage((m) => Math.max(m, p));
+    if (qTimer) setQStart(serverNow());
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const navDisabled = (i: number) => Boolean(settings.lock_navigation && (i < maxPage || i > maxPage));
+  const navDisabled = (i: number) => Boolean(lockBack && (i < maxPage || i > maxPage));
+
+  /* ───────── Position et minuteur par question, gardés sur l'appareil (rechargement de la page) ───────── */
+  const navKey = `attempt:${attemptId}:nav`;
+  const navLoaded = useRef(false);
+  useEffect(() => {
+    if (!data || navLoaded.current || !perPage) return;
+    navLoaded.current = true;
+    try {
+      const n = JSON.parse(localStorage.getItem(navKey) || "null") as { page: number; maxPage: number; qStart: number | null } | null;
+      if (n && n.page < questions.length) {
+        setPage(n.page);
+        setMaxPage(Math.max(n.page, n.maxPage || 0));
+        if (n.qStart) setQStart(n.qStart);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, [data, perPage, navKey, questions.length]);
+  useEffect(() => {
+    if (!navLoaded.current || !inProgress) return;
+    try {
+      localStorage.setItem(navKey, JSON.stringify({ page, maxPage, qStart }));
+    } catch {
+      /* ignore */
+    }
+  }, [page, maxPage, qStart, inProgress, navKey]);
+
+  const qDuration = qTimer && questions[page] ? questionSeconds(settings, questions[page].id) * 1000 : 0;
+  const qRemaining = qTimer && qStart !== null ? Math.max(0, qDuration - (now + offset.current - qStart)) : null;
+
+  // Temps d'une question écoulé : question suivante (plusieurs d'un coup si la page était fermée), dépôt après la dernière
+  useEffect(() => {
+    if (!qTimer || !started || !inProgress || qStart === null || finished.current || !questions.length) return;
+    const t = now + offset.current;
+    let p = page;
+    let s0 = qStart;
+    while (p < questions.length && t - s0 >= questionSeconds(settings, questions[p].id) * 1000) {
+      s0 += questionSeconds(settings, questions[p].id) * 1000;
+      p++;
+    }
+    if (p === page) return;
+    if (p >= questions.length) {
+      finished.current = true;
+      toast.warning("Temps écoulé", "Dernière question terminée : votre copie est déposée automatiquement.");
+      setTimeout(() => submit("timeout"), Math.floor(Math.random() * 45_000));
+      return;
+    }
+    toast.warning(`Temps écoulé pour la question ${page + 1}`, "Question suivante.");
+    setPage(p);
+    setMaxPage((m) => Math.max(m, p));
+    setQStart(s0);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [now, qTimer, started, inProgress, qStart, page]);
   const jump = (i: number) => {
     if (perPage) goto(i);
     else document.getElementById(`q-${questions[i].id}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -675,13 +791,14 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   };
 
   const fmtRemaining = useMemo(() => {
-    if (remaining === null) return null;
-    const s = Math.floor(remaining / 1000);
+    const ms = qTimer ? qRemaining : remaining;
+    if (ms === null) return null;
+    const s = Math.ceil(ms / 1000);
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
     const sec = s % 60;
     return `${h ? `${h}:` : ""}${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
-  }, [remaining]);
+  }, [remaining, qRemaining, qTimer]);
 
   if (error)
     return (
@@ -785,7 +902,13 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
 
   /* ── Écran d'accueil ── */
   if (!started) {
-    const active = RULES.filter((r) => settings[r.key]);
+    const active: { key: string; label: string }[] = [
+      ...(perPage ? [{ key: "page", label: "Une question à la fois" }] : []),
+      ...(lockBack ? [{ key: "back", label: "Pas de retour aux questions précédentes" }] : []),
+      ...(qTimer ? [{ key: "qt", label: "Temps limité pour chaque question" }] : []),
+      ...RULES.filter((r) => settings[r.key]),
+    ];
+    const qTotal = qTimer ? totalSeconds(settings, questions.map((q) => q.id)) : 0;
     const totalMin = data.deadline_at ? Math.round((new Date(data.deadline_at).getTime() - new Date(data.started_at).getTime()) / 60000) : null;
     return (
       <div className="min-h-screen bg-bg">
@@ -797,8 +920,21 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
           <dl className="mt-6 grid grid-cols-3 divide-x divide-line rounded-2xl border border-line bg-surface">
             <Stat label="Questions" value={String(questions.length)} />
             <Stat label="Points" value={fmtScore(data.max_score)} />
-            <Stat label={answeredCount ? "Temps restant" : "Durée"} value={fmtRemaining ?? (totalMin ? `${totalMin} min` : "Libre")} />
+            <Stat
+              label={qTimer ? "Durée totale" : answeredCount ? "Temps restant" : "Durée"}
+              value={qTimer ? fmtSeconds(qTotal) : (fmtRemaining ?? (totalMin ? `${totalMin} min` : "Libre"))}
+            />
           </dl>
+
+          {qTimer && (
+            <p className="mt-4 flex items-start gap-2 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+              <Timer className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>
+                Chaque question a son propre temps. Quand il est écoulé, la question suivante s&apos;affiche toute seule et vous ne pouvez pas revenir en
+                arrière. Le chronomètre démarre dès que vous cliquez sur « {answeredCount ? "Reprendre" : "Commencer"} ».
+              </span>
+            </p>
+          )}
 
           {answeredCount > 0 && (
             <p className="mt-4 flex items-center gap-2 rounded-xl bg-accent-soft px-4 py-2.5 text-sm text-accent">
@@ -858,7 +994,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   }
 
   /* ── Test en cours ── */
-  const lowTime = remaining !== null && remaining < 5 * 60000;
+  const lowTime = qTimer ? qRemaining !== null && (qRemaining < 10_000 || qRemaining < qDuration * 0.2) : remaining !== null && remaining < 5 * 60000;
   const progress = questions.length ? (answeredCount / questions.length) * 100 : 0;
   const totalMs = data.deadline_at ? Math.max(1, new Date(data.deadline_at).getTime() - new Date(data.started_at).getTime()) : 0;
 
@@ -869,14 +1005,14 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
           <LogoMark size={26} />
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold">{data.title}</div>
-            <div className="flex items-center gap-1.5 text-xs text-muted">
+            <div className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted [&>span]:truncate">
               {saveState === "saving" ? (
                 <>
                   <Loader2 className="h-3 w-3 animate-spin" /> Enregistrement…
                 </>
               ) : saveState === "error" || !online ? (
                 <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
-                  <CloudOff className="h-3 w-3" /> Hors ligne · réponses gardées sur l’appareil
+                  <CloudOff className="h-3 w-3 shrink-0" /> <span className="truncate">Réponses gardées sur l’appareil</span>
                 </span>
               ) : saveState === "saved" ? (
                 <span className="inline-flex items-center gap-1 text-success-600 dark:text-success-400">
@@ -890,6 +1026,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
             </div>
           </div>
 
+          <NetBadge state={net} />
           {violations > 0 && (
             <span className="hidden items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-xs font-medium text-red-600 sm:inline-flex dark:bg-red-500/10 dark:text-red-400">
               <AlertTriangle className="h-3.5 w-3.5" /> {violations}
@@ -899,11 +1036,12 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
           {fmtRemaining && (
             <div
               className={cn(
-                "flex h-9 items-center gap-1.5 rounded-lg px-3 font-mono text-[15px] font-semibold tabular",
+                "flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 font-mono sm:px-3 text-[15px] font-semibold tabular",
                 lowTime ? "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400" : "bg-subtle text-fg"
               )}
             >
-              <Clock className="h-4 w-4" /> {fmtRemaining}
+              {qTimer ? <Timer className="h-4 w-4" /> : <Clock className="h-4 w-4" />}
+              {qTimer && <span className="hidden text-xs font-medium sm:inline">Q{page + 1}</span>} {fmtRemaining}
             </div>
           )}
           <Button variant="success" size="sm" icon={<Send className="h-4 w-4" />} onClick={() => setConfirmOpen(true)}>
@@ -914,7 +1052,9 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
         <div className="h-0.5 bg-hover">
           <div
             className={cn("h-full transition-all", lowTime ? "bg-red-500" : "bg-brand-500")}
-            style={{ width: `${remaining !== null && totalMs ? (remaining / totalMs) * 100 : progress}%` }}
+            style={{
+              width: `${qTimer && qRemaining !== null && qDuration ? (qRemaining / qDuration) * 100 : remaining !== null && totalMs ? (remaining / totalMs) * 100 : progress}%`,
+            }}
           />
         </div>
       </header>
@@ -931,6 +1071,14 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
             <button onClick={() => backup()} className="ml-auto shrink-0 font-medium underline-offset-2 hover:underline">
               Réessayer
             </button>
+          </div>
+        </div>
+      )}
+
+      {net === "weak" && (
+        <div className="border-b border-amber-200 bg-amber-50/70 px-4 py-1.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+          <div className="mx-auto flex max-w-6xl items-center gap-2">
+            <Wifi className="h-3.5 w-3.5 shrink-0" /> Connexion faible : vos réponses restent sur l&apos;appareil et partiront dès que possible.
           </div>
         </div>
       )}
@@ -1011,6 +1159,22 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
                     {fmtScore(q.points)} pt{q.points > 1 ? "s" : ""}
                   </span>
                 </div>
+                {qTimer && qRemaining !== null && (
+                  <div className="mt-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1 text-muted">
+                        <Timer className="h-3.5 w-3.5" /> Temps pour cette question
+                      </span>
+                      <b className={cn("font-mono tabular", lowTime ? "text-red-600 dark:text-red-400" : "text-fg")}>{fmtRemaining}</b>
+                    </div>
+                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-hover">
+                      <div
+                        className={cn("h-full rounded-full transition-[width] duration-1000 ease-linear", lowTime ? "bg-red-500" : "bg-brand-500")}
+                        style={{ width: `${qDuration ? (qRemaining / qDuration) * 100 : 0}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
                 <p className="mt-2 whitespace-pre-wrap text-[17px] font-medium leading-relaxed">{q.prompt}</p>
                 <QuestionAttachment q={q} />
                 <div className="mt-5">
@@ -1021,10 +1185,15 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
           })}
 
           {perPage ? (
+            <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
-              <Button variant="ghost" disabled={page === 0 || settings.lock_navigation} onClick={() => goto(page - 1)} icon={<ArrowLeft className="h-4 w-4" />}>
-                Précédente
-              </Button>
+              {lockBack ? (
+                <span />
+              ) : (
+                <Button variant="ghost" disabled={page === 0} onClick={() => goto(page - 1)} icon={<ArrowLeft className="h-4 w-4" />}>
+                  Précédente
+                </Button>
+              )}
               {page < questions.length - 1 ? (
                 <Button variant="primary" onClick={() => goto(page + 1)}>
                   Suivante <ArrowRight className="h-4 w-4" />
@@ -1034,6 +1203,10 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
                   Terminer et déposer
                 </Button>
               )}
+            </div>
+            {lockBack && page < questions.length - 1 && (
+              <p className="text-right text-xs text-faint">Après « Suivante », vous ne pourrez plus revenir à cette question.</p>
+            )}
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2 py-6">
@@ -1109,6 +1282,29 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   );
 }
 
+/** Badge réseau toujours visible pendant le test */
+function NetBadge({ state }: { state: "online" | "weak" | "offline" }) {
+  const cfg = {
+    online: { icon: <Wifi className="h-3.5 w-3.5" />, label: "En ligne", cls: "bg-success-50 text-success-700 dark:bg-success-500/10 dark:text-success-400", dot: "bg-success-500" },
+    weak: { icon: <Wifi className="h-3.5 w-3.5" />, label: "Faible", cls: "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300", dot: "bg-amber-500" },
+    offline: { icon: <WifiOff className="h-3.5 w-3.5" />, label: "Hors ligne", cls: "bg-red-50 text-red-600 dark:bg-red-500/10 dark:text-red-400", dot: "bg-red-500" },
+  }[state];
+  return (
+    <span
+      role="status"
+      title={state === "online" ? "Connexion OK" : state === "weak" ? "Connexion faible" : "Pas de connexion : réponses gardées sur l'appareil"}
+      className={cn("inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2 text-xs font-medium", cfg.cls)}
+    >
+      <span className="relative flex h-2 w-2">
+        {state !== "online" && <span className={cn("absolute inline-flex h-full w-full animate-ping rounded-full opacity-60", cfg.dot)} />}
+        <span className={cn("relative inline-flex h-2 w-2 rounded-full", cfg.dot)} />
+      </span>
+      {cfg.icon}
+      <span className={cn(state === "online" && "hidden sm:inline")}>{cfg.label}</span>
+    </span>
+  );
+}
+
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="px-4 py-3 text-center">
@@ -1154,9 +1350,10 @@ function AnswerInput({
   if (q.type === "single" || q.type === "true_false" || q.type === "multiple") {
     const multi = q.type === "multiple";
     const sel = multi ? new Set((value as string[]) || []) : new Set(value ? [String(value)] : []);
+    const hasImages = q.options.some((o) => o.image_url);
     return (
-      <div className={cn("grid gap-2", q.type === "true_false" && "sm:grid-cols-2")}>
-        {multi && <p className="mb-1 text-xs text-muted">Plusieurs réponses possibles</p>}
+      <div className={cn("grid gap-2", (q.type === "true_false" || hasImages) && "sm:grid-cols-2")}>
+        {multi && <p className="mb-1 text-xs text-muted sm:col-span-2">Plusieurs réponses possibles</p>}
         {q.options.map((o, i) => {
           const on = sel.has(o.id);
           return (
@@ -1170,7 +1367,7 @@ function AnswerInput({
                 } else onChange(on ? null : o.id);
               }}
               className={cn(
-                "flex w-full items-center gap-3 rounded-xl border px-4 py-3.5 text-left text-[15px] transition",
+                "flex w-full gap-3 rounded-xl border px-4 py-3.5 text-left text-[15px] transition", hasImages ? "items-start" : "items-center",
                 on ? "border-brand-500 bg-accent-soft ring-1 ring-brand-500" : "border-line hover:border-brand-300 hover:bg-subtle"
               )}
             >
@@ -1183,7 +1380,13 @@ function AnswerInput({
               >
                 {on ? <Check className="h-4 w-4" /> : q.type === "true_false" ? (i === 0 ? "V" : "F") : String.fromCharCode(65 + i)}
               </span>
-              {o.label}
+              <span className="flex min-w-0 flex-1 flex-col gap-2">
+                {o.image_url && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={o.image_url} alt={o.label || `Choix ${String.fromCharCode(65 + i)}`} loading="lazy" className="max-h-52 w-full rounded-lg bg-white object-contain" />
+                )}
+                {o.label && <span className="break-words">{o.label}</span>}
+              </span>
             </button>
           );
         })}

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { route, body, forbidden } from "@/lib/api";
+import { after } from "next/server";
 import { sql } from "@/lib/db";
 import { finalizeAttempt } from "@/lib/exams";
 import { lateSeconds, loadAttempt, resultsVisible, saveAnswers, saveEvents } from "@/lib/attempts";
@@ -32,8 +33,16 @@ export const POST = route(async (req, { params, user }) => {
   await saveAnswers(params.id, a.exam_id, d.answers);
   await saveEvents(params.id, d.events);
   const late = lateSeconds(a.deadline_at);
-  await sql`update exam_attempts set client_copy_at = now(), last_sync_at = now(), late_seconds = coalesce(${late}, late_seconds) where id = ${params.id}`;
-  const r = await finalizeAttempt(params.id, d.reason);
+  // Copie reçue et tentative close tout de suite (réponse rapide, même quand 600 copies arrivent ensemble)
+  await sql`
+    update exam_attempts set
+      client_copy_at = now(), last_sync_at = now(), late_seconds = coalesce(${late}, late_seconds),
+      status = case when status = 'in_progress' then 'submitted' else status end,
+      submitted_at = coalesce(submitted_at, now()), submit_reason = coalesce(submit_reason, ${d.reason})
+    where id = ${params.id}`;
+  // Correction automatique juste après la réponse. Filet de sécurité si elle n'aboutit pas :
+  // la copie est recorrigée à sa prochaine ouverture (étudiant ou enseignant).
+  after(() => finalizeAttempt(params.id, d.reason));
   const visible = resultsVisible(a);
-  return { ok: true, late_seconds: late, pending_review: r.pending, score: visible ? r.score : null, max: r.max, results_visible: visible };
+  return { ok: true, late_seconds: late, pending_review: true, score: null, max: null, results_visible: visible };
 });

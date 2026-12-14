@@ -40,3 +40,20 @@ puis `npm run gen:routes`. Les dossiers `[id]` deviennent `:id`.
 - **Page admin « Charge du serveur »** (`/dashboard/monitoring`) : requêtes/s, latences (p50/p95/p99), erreurs, requêtes simultanées, temps de réponse de la base, retard du processus, tentatives en cours / sans nouvelles / déposées. Mesures en mémoire (`server/metrics.ts`), remises à zéro au redémarrage ou par le bouton.
 - **Test de charge** : `npm run loadtest -- --students 600` (faux test créé automatiquement) ; la même chose est possible depuis la page, section « Test de charge » (voir l'en-tête de `scripts/loadtest.ts` pour les options). Nettoyage : `npm run loadtest:cleanup`.
 - À surveiller sous charge : pool de la base (8 connexions par défaut), limites du plan Supabase, un seul processus Node.
+
+## Déploiement sur Cloudflare Workers
+
+Même code que le serveur Node : `server/worker.ts` (Workers) et `server/index.ts` (Node) partagent `server/app.ts`.
+
+1. `npm install`, puis `npx wrangler login`
+2. Base : `npx wrangler hyperdrive create academia-db --connection-string="postgres://…"`, puis coller l'id dans `wrangler.jsonc`
+3. Secrets : `npx wrangler secret put AUTH_SECRET` (idem `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, `ADMIN_*`, `RESEND_API_KEY` pour les e-mails)
+4. `npm run deploy`
+
+Cloudflare (Workers Builds) : commande de build `npm run build:worker`, commande de déploiement `npx wrangler deploy`, et variables de build `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+Sur Workers : e-mails via Resend (SMTP indisponible), temps réel via Supabase Realtime, test de charge à lancer depuis le PC (`npm run loadtest -- --url https://…`).
+
+## Fichiers sur Cloudflare R2 (sans Supabase)
+
+`src/lib/storage.ts` parle à R2 via l'API S3 (signature faite à la main, aucune dépendance). Variables : voir `.env.example` (`R2_*`).
+Copie des fichiers existants depuis Supabase : `npm run migrate:storage` (une fois). Sans variables Supabase, le temps réel se désactive et les pages se rafraîchissent seules (toutes les 30 s).

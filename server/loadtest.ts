@@ -14,6 +14,11 @@ export interface LoadOpts {
   baseUrl?: string;
   exam?: string; // test existant (sinon un test de démo est créé)
   keep?: boolean;
+  /** Connexions faites AVANT l'examen (étalées sur loginRamp s), comme des étudiants déjà connectés. */
+  prelogin?: boolean;
+  loginRamp?: number;
+  /** Latence réseau simulée de chaque étudiant : délai aléatoire 0–N ms avant chaque requête. */
+  jitter?: number;
 }
 interface Stat {
   lat: number[];
@@ -99,7 +104,7 @@ async function call(base: string, name: string, method: string, path: string, co
 export async function cleanupLoadTest() {
   const u = await sql`delete from users where username like ${PREFIX + "%"} returning id`;
   await sql`delete from exams where title like '[TEST DE CHARGE]%'`;
-  await sql`delete from courses where code = 'LOADTEST'`;
+  await sql`delete from courses where lower(code) = 'loadtest'`.catch(() => {});
   return u.length;
 }
 
@@ -116,9 +121,17 @@ async function prepare(o: LoadOpts) {
     if (!e) throw new Error("Test introuvable.");
     courseId = e.course_id;
   } else {
-    const [c] = await sql`insert into courses (code, name, description) values ('LOADTEST', '[TEST DE CHARGE] Cours de démonstration', 'Créé automatiquement, supprimé à la fin du test de charge') returning id`;
+    // Restes d'un test interrompu (serveur redémarré…) : on les supprime, et on réutilise le cours s'il reste
+    await sql`delete from users where username like ${PREFIX + "%"}`;
+    await sql`delete from exams where title like '[TEST DE CHARGE]%'`;
+    // Insertion ou réutilisation en une seule requête : jamais de doublon, même si un ancien cours est resté
+    const [c] = await sql`
+      insert into courses (code, name, description)
+      values ('LOADTEST', '[TEST DE CHARGE] Cours de démonstration', 'Créé automatiquement, supprimé à la fin du test de charge')
+      on conflict ((lower(code))) do update set name = excluded.name
+      returning id`;
     courseId = c.id;
-    const mins = Math.ceil((o.ramp + o.duration + o.spread) / 60) + 10;
+    const mins = Math.ceil((o.ramp + o.duration + o.spread + (o.prelogin ? (o.loginRamp ?? 120) : 0)) / 60) + 10;
     const [e] = await sql`
       insert into exams (course_id, title, status, duration_minutes, max_attempts, show_results)
       values (${courseId}, '[TEST DE CHARGE] Test de démonstration', 'published', ${mins}, 1, 'never') returning id`;
@@ -145,17 +158,24 @@ async function prepare(o: LoadOpts) {
   return { examId: examId!, names };
 }
 
-async function student(base: string, examId: string, name: string, startAt: number, submitAt: number) {
+/** Latence propre à chaque étudiant (réseau mobile, connexion faible). */
+const net = () => sleep(Math.random() * (state.opts?.jitter ?? 0));
+
+async function student(base: string, examId: string, name: string, loginAt: number, startAt: number, submitAt: number) {
   try {
-    await sleep(Math.max(0, startAt - Date.now()));
+    await sleep(Math.max(0, loginAt - Date.now()));
     if (stopFlag) return;
-    const login = await call(base, "POST /api/auth/login", "POST", "/api/auth/login", null, { identifier: name, password: PASSWORD });
+    const login = await call(base, "POST /api/auth/login (avant l'examen)", "POST", "/api/auth/login", null, { identifier: name, password: PASSWORD });
     const cookie = (login.res?.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).join("; ");
     if (login.status !== 200 || !cookie) throw new Error(`connexion ${login.status}`);
+    await sleep(Math.max(0, startAt - Date.now()));
+    if (stopFlag) return;
+    await net();
     const start = await call(base, "POST /api/exams/:id/start", "POST", `/api/exams/${examId}/start`, cookie, {});
     const attemptId = start.data?.attempt_id as string | undefined;
     if (!attemptId) throw new Error(`démarrage ${start.status} ${start.data?.error ?? ""}`);
     state.started++;
+    await net();
     const load = await call(base, "GET /api/attempts/:id", "GET", `/api/attempts/${attemptId}`, cookie);
     const qs: any[] = load.data?.questions ?? load.data?.data?.questions ?? [];
     const answers = qs.map((q) => ({ question_id: q.id as string, answer: Array.isArray(q.options) && q.options.length ? [q.options[0].id as string] : "Réponse du test de charge" }));
@@ -163,11 +183,13 @@ async function student(base: string, examId: string, name: string, startAt: numb
     while (next < submitAt && !stopFlag) {
       await sleep(next - Date.now());
       if (stopFlag) return;
+      await net();
       await call(base, "POST /api/attempts/:id/sync", "POST", `/api/attempts/${attemptId}/sync`, cookie, { answers, events: [{ type: "focus_lost", at: Date.now() }] });
       next += state.opts!.sync * 1000;
     }
     await sleep(Math.max(0, submitAt - Date.now()));
     if (stopFlag) return;
+    await net();
     const sub = await call(base, "POST /api/attempts/:id/submit", "POST", `/api/attempts/${attemptId}/submit`, cookie, { reason: "timeout", answers, events: [] }, 90_000);
     if (sub.status !== 200) throw new Error(`dépôt ${sub.status}`);
     state.done++;
@@ -204,7 +226,17 @@ export async function runLoadTest(o: LoadOpts, onDone?: () => void) {
     state.status = "running";
     state.message = "Les étudiants passent le test…";
     const t0 = Date.now();
-    await Promise.all(names.map((n) => student(base, examId, n, t0 + Math.random() * o.ramp * 1000, t0 + (o.ramp + o.duration) * 1000 + Math.random() * o.spread * 1000)));
+    // Avec --prelogin : tout le monde se connecte d'abord (étalé), puis l'examen commence pour tous
+    const examT0 = o.prelogin ? t0 + (o.loginRamp ?? 120) * 1000 + 5000 : t0;
+    if (o.prelogin) state.message = `Connexion des étudiants (sur ${o.loginRamp ?? 120} s), puis début de l'examen…`;
+    await Promise.all(
+      names.map((n) => {
+        const startAt = examT0 + Math.random() * o.ramp * 1000;
+        const loginAt = o.prelogin ? t0 + Math.random() * (o.loginRamp ?? 120) * 1000 : startAt;
+        const submitAt = examT0 + (o.ramp + o.duration) * 1000 + Math.random() * o.spread * 1000;
+        return student(base, examId, n, loginAt, startAt, submitAt);
+      })
+    );
     state.message = stopFlag ? "Arrêté." : "Terminé.";
   } catch (e) {
     state.status = "error";

@@ -10,7 +10,7 @@ export type AttemptQuestion = {
   prompt: string;
   points: number;
   required: boolean;
-  options: { id: string; label: string }[];
+  options: { id: string; label: string; image_url?: string | null }[];
   attachment_url: string | null;
   attachment_name: string | null;
   answer: unknown;
@@ -56,10 +56,13 @@ export type AttemptPayload = {
 
 export function QuestionAttachment({ q }: { q: AttemptQuestion }) {
   if (!q.attachment_url) return null;
-  const isImg = /\.(png|jpe?g|gif|webp|svg)$/i.test(q.attachment_name || "");
+  const ext = /\.(png|jpe?g|jfif|gif|webp|svg|bmp|avif)$/i;
+  const isImg = ext.test(q.attachment_name || "") || ext.test(q.attachment_url.split("?")[0]);
   return isImg ? (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img src={q.attachment_url} alt="" className="mt-3 max-h-80 rounded-xl border border-line object-contain" />
+    <a href={q.attachment_url} target="_blank" rel="noreferrer" title="Agrandir l'image" className="mt-3 block w-fit max-w-full">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={q.attachment_url} alt={q.attachment_name || "Image de la question"} className="max-h-[26rem] w-auto max-w-full rounded-xl border border-line bg-white object-contain" />
+    </a>
   ) : (
     <FileChip name={q.attachment_name || "Pièce jointe"} href={q.attachment_url} className="mt-3 w-fit max-w-full sm:min-w-[240px]" trailing={<Download className="h-4 w-4 shrink-0 text-faint" />} />
   );
@@ -95,7 +98,13 @@ export function AnswerView({ q }: { q: AttemptQuestion }) {
               ) : (
                 <Circle className={cn("h-4 w-4 shrink-0", good ? "text-success-500" : "text-faint")} />
               )}
-              <span className="flex-1">{o.label}</span>
+              <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                {o.image_url && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={o.image_url} alt={o.label || "Image"} className="max-h-32 w-fit max-w-full rounded-lg border border-line object-contain" />
+                )}
+                {o.label && <span className="break-words">{o.label}</span>}
+              </span>
               {!picked && good && <span className="text-xs font-medium text-success-600 dark:text-success-400">bonne réponse</span>}
               {picked && <span className="text-xs opacity-70">choisie</span>}
             </li>

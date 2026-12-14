@@ -191,8 +191,12 @@
  * un seul élément large (onglets, graphique, texte sans espace…) élargissait toute la page
  * sur mobile, qui était alors coupée à droite. Les enfants de grille peuvent rétrécir. */
 .grid > * { min-width: 0; }
-/* Longs mots (e-mails, noms de fichiers, matricules) : retour à la ligne plutôt que débordement */
-main { overflow-wrap: anywhere; }
+/* Longs mots (e-mails, noms de fichiers, matricules) : retour à la ligne plutôt que débordement.
+ * « break-word » et non « anywhere » : avec « anywhere », la largeur minimale d'un texte tombe à une lettre,
+ * et sur mobile les libellés d'une rangée flex se coupaient lettre par lettre (« T o t a l », « Oblig atoire »). */
+main { overflow-wrap: break-word; }
+/* Les textes longs dans un élément flex qui peut rétrécir gardent la possibilité de passer à la ligne */
+main .min-w-0 { overflow-wrap: anywhere; }
 main table, main pre, main code, main .tabular { overflow-wrap: normal; }
 
 /* Mobile : évite le zoom automatique d'iOS dans les champs et le débordement horizontal de la page */

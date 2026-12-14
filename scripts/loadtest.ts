@@ -4,6 +4,8 @@
  *   npm run loadtest -- --exam <ID> --students 600  (utilise un test existant)
  *   npm run loadtest:cleanup                      (supprime les faux comptes restants)
  * Options : --url --ramp 30 --duration 120 --sync 30 --submit-spread 10 --keep
+ *   --prelogin --login-ramp 120   étudiants déjà connectés : connexions étalées AVANT l'examen (non comptées dans l'examen)
+ *   --jitter 800                  latence réseau de chaque étudiant : 0 à 800 ms en plus avant chaque requête
  */
 import { sql } from "../src/lib/db";
 import { cleanupLoadTest, getLoadState, runLoadTest } from "../server/loadtest";
@@ -39,6 +41,9 @@ async function main() {
     baseUrl: url,
     exam: opt("exam", "") || undefined,
     keep: args.includes("--keep"),
+    prelogin: args.includes("--prelogin"),
+    loginRamp: Number(opt("login-ramp", "120")),
+    jitter: Number(opt("jitter", "0")),
   });
   clearInterval(t);
   const s = getLoadState();

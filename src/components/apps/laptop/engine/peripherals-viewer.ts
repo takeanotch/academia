@@ -9,7 +9,7 @@ const $doc={getElementById:(i)=>stage.parentElement.querySelector('#'+i),querySe
 let ro = null;
 const TT = { ...THREE, OrbitControls, RoomEnvironment };
 const T=TT,L=133.35,H=31.25,TH=1.27,PX=15.36,PI=Math.PI;
-const r=new T.WebGLRenderer({antialias:true,alpha:true});
+const r=new T.WebGLRenderer({antialias:true,alpha:true,logarithmicDepthBuffer:true});
 r.setPixelRatio(Math.min(devicePixelRatio,2));r.outputEncoding=T.sRGBEncoding;
 r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=.88;r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;
 stage.appendChild(r.domElement);
@@ -867,7 +867,7 @@ function dvd(){const outer=new T.Group(),g=new T.Group();outer.add(g);const W=12
 
 /* ---------- peripherals ---------- */
 const PV3=T.Vector3,PQ=T.Quaternion;
-const ptube=(pts,r0,col,seg)=>{const m=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(p=>new PV3(...p)),false,'centripetal'),seg||64,r0,8),std({color:col,roughness:.55}));m.castShadow=true;return m};
+const ptube=(pts,r0,col,seg)=>{const m=new T.Mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(p=>new PV3(...p)),false,'centripetal'),Math.max(seg||64,120),r0,18),std({color:col,roughness:.42,metalness:.02}));m.castShadow=true;return m};
 const dk=std({color:0x18191c,roughness:.45,metalness:.25}),dk2=std({color:0x0d0e10,roughness:.6}),org=std({color:0xff4f00,emissive:0xff4f00,emissiveIntensity:.7,roughness:.4});
 const PROWS=[{y:88,h:9,u:Array(15).fill(1),k:['Échap','F1','F2','F3','F4','F5','F6','F7','F8','F9','F10','F11','F12','Suppr','Impr']},
  {y:71,u:[...Array(13).fill(1),2],k:['²','&|1','é|2','"|3',"'|4",'(|5','-|6','è|7','_|8','ç|9','à|0',')|°','=|+','⌫']},
@@ -880,19 +880,19 @@ const PNUM=[['Verr',0,0,1,1],['/',1,0,1,1],['*',2,0,1,1],['-',3,0,1,1],['7',0,1,
 function keyboardFull(){const outer=new T.Group(),g=new T.Group();outer.add(g);g.position.set(-39,-43,0);const U=17.5;
  const keys=[];PROWS.forEach(r=>{let wx=-131.25;r.u.forEach((u,i)=>{keys.push({cx:wx+u*U/2,y:r.y,w:u*U-2.6,h:r.h||15.5,t:r.k[i]});wx+=u*U})});
  PNUM.forEach(([t,c,rw,wc,hr])=>{const x0=148+c*U,ytop=71+7.75-rw*U;keys.push({cx:x0+wc*U/2,y:ytop-hr*U/2,w:wc*U-2.6,h:hr*U-2.6,t})});
- const keyM=std({color:0x050506,roughness:.85,metalness:0,envMapIntensity:.15});
+ const keyM=std({color:0x060607,roughness:.72,metalness:0,envMapIntensity:.06});
  const km=new T.InstancedMesh(new T.BoxGeometry(1,1,1),keyM,keys.length),m=new T.Matrix4(),q=new PQ(),s3=new PV3(),p=new PV3();
  keys.forEach((k,i)=>{m.compose(p.set(k.cx,k.y,.75),q,s3.set(k.w,k.h,1.3));km.setMatrixAt(i,m)});km.castShadow=true;g.add(km);
  const S=8,X0=-142,Y0=97,W=372,H=106;
- const leg=new T.Mesh(new T.PlaneGeometry(W,H),new T.MeshBasicMaterial({transparent:true,depthWrite:false,toneMapped:false,map:cv(W*S,H*S,(c,w,h)=>{const X=x=>(x-X0)*S,Y=y=>(Y0-y)*S;
-  keys.forEach(k=>{const x0=X(k.cx-k.w/2),y0=Y(k.y+k.h/2),kw=k.w*S,kh=k.h*S;const gr=c.createLinearGradient(0,y0,0,y0+kh);gr.addColorStop(0,'rgba(255,255,255,.035)');gr.addColorStop(1,'rgba(255,255,255,0)');c.fillStyle=gr;c.fillRect(x0+4,y0+4,kw-8,kh-8);
+ const leg=new T.Mesh(new T.PlaneGeometry(W,H),new T.MeshBasicMaterial({transparent:true,depthWrite:false,toneMapped:false,polygonOffset:true,polygonOffsetFactor:-4,polygonOffsetUnits:-4,map:cv(W*S,H*S,(c,w,h)=>{const X=x=>(x-X0)*S,Y=y=>(Y0-y)*S;
+  keys.forEach(k=>{const x0=X(k.cx-k.w/2),y0=Y(k.y+k.h/2),kw=k.w*S,kh=k.h*S;const gr=c.createLinearGradient(0,y0,0,y0+kh);gr.addColorStop(0,'rgba(255,255,255,0)');gr.addColorStop(1,'rgba(255,255,255,0)');c.fillStyle=gr;c.fillRect(x0+4,y0+4,kw-8,kh-8);
    c.fillStyle='#ffffff';const t=k.t;if(!t)return;if(t.includes('|')){const [a,b]=t.split('|');c.font='600 30px system-ui,sans-serif';c.textAlign='left';c.fillText(a,x0+14,y0+38);c.fillText(b,x0+14,y0+kh-16)}
    else{const bg=t.length===1;c.font=(bg?'600 46px':'600 26px')+' system-ui,sans-serif';c.textAlign=bg?'center':'left';c.fillText(t,bg?x0+kw/2:x0+14,bg?y0+kh/2+16:y0+kh/2+10)}});c.textAlign='left'})}));
- leg.position.set(X0+W/2,Y0-H/2,1.47);g.add(leg);
- const base=new T.Mesh(new T.ExtrudeGeometry(rrect(386,128,9,37,44),{depth:14,bevelEnabled:true,bevelSize:2,bevelThickness:2,bevelSegments:4}),std({color:0x030304,roughness:.92,metalness:0,envMapIntensity:.08}));base.position.z=-16;base.castShadow=true;g.add(base);
- const well=new T.Mesh(new T.ShapeGeometry(rrect(374,110,4,37,44)),dk2);well.position.z=.05;g.add(well);
+ leg.position.set(X0+W/2,Y0-H/2,1.62);g.add(leg);
+ const base=new T.Mesh(new T.ExtrudeGeometry(rrect(386,128,9,37,44),{depth:14,bevelEnabled:true,bevelSize:2,bevelThickness:2,bevelSegments:4}),std({color:0x020203,roughness:.8,metalness:0,envMapIntensity:.05}));base.position.z=-16;base.castShadow=true;g.add(base);
+ const well=new T.Mesh(new T.ShapeGeometry(rrect(374,110,4,37,44)),std({color:0x030304,roughness:.95,metalness:0,envMapIntensity:0}));well.position.z=.35;g.add(well);
  [0,1,2].forEach(i=>box(g,3,1.6,.6,std({color:0x2bd86a,emissive:0x2bd86a,emissiveIntensity:i<2?.9:0}),166+i*12,88,.4));
- box(g,180,1,.6,org,-40,100.5,-6);g.add(ptube([[0,105,-8],[0,130,-8],[20,170,-10],[60,190,-12]],2.6,0x101114,40));
+ box(g,180,1,.6,std({color:0x050506,roughness:.8}),-40,100.5,-6);g.add(ptube([[0,105,-8],[0,130,-8],[20,170,-10],[60,190,-12]],2.6,0x101114,40));
  outer.traverse(o=>{if(o.isMesh){o.receiveShadow=false}});
  outer.userData={acc:null,size:[400,150]};return outer}
 function sculptMouse(o){o=o||{};const g=new T.Group(),L=58,W=31,q=2.6;
@@ -1262,9 +1262,32 @@ function idePlug(){const p=new T.Group(),bm=rubM(0x111214);box(p,9,52,9,bm,0,0,0
 function usbAPlug(){const p=new T.Group(),rm=rubM();plugBody(p,28,16,8,rm,3);const sh=new T.Mesh(new T.BoxGeometry(12,12,4.5),nickel);sh.position.x=6;sh.castShadow=true;p.add(sh);
  box(p,11,10.6,1.8,std({color:0xf2f2f0,roughness:.6}),6.4,0,-.9);[-3,3].forEach(y=>box(p,2.6,2.6,.1,std({color:0x050506}),9,y,2.27));relief(p,-31,3.2,4.2,10,rm);return p}
 function usbCPlug(){const p=new T.Group(),rm=rubM();plugBody(p,22,12,6.5,rm,3);const s=rrect(8.4,2.6,1.3);s.holes.push(rrect(7.4,1.6,.8));const m=new T.Mesh(new T.ExtrudeGeometry(s,{depth:7,bevelEnabled:false}),nickel);m.quaternion.copy(XQ());p.add(m);box(p,6.5,6,.6,std({color:0x0c0d0f}),3.5,0,0);relief(p,-25,3,3.8,9,rm);return p}
-function rj45Plug(){const p=new T.Group(),cl=std({color:0xd6e3ee,roughness:.15,transparent:true,opacity:.55,depthWrite:false});
- const b=new T.Mesh(new T.BoxGeometry(22,11.7,8),cl);b.position.x=0;p.add(b);for(let i=0;i<8;i++)box(p,3,.5,.3,gold,9.8,-3.5+i*1,3.6);box(p,4,6,1,std({color:0x1f6fe0}),-6,0,-1);
- const clip=box(p,14,4.5,1,cl,-1,0,-4.8);clip.rotation.y=-.18;const boot=new T.Mesh(new T.CylinderGeometry(4,6.4,16,20),std({color:0x1f6fe0,roughness:.5}));boot.rotation.z=PI/2;boot.position.x=-18;p.add(boot);return p}
+function rj45Plug(){const p=new T.Group();
+ /* Connecteur 8P8C (RJ45) réaliste : corps transparent, 8 lames dorées à l'avant, 8 fils couleur T568B visibles,
+    loquet sous le corps, gaine et manchon « anti-accroche » bleus. Les pièces transparentes sont dessinées en dernier. */
+ const clear=std({color:0xeaf3fb,roughness:.06,metalness:0,transparent:true,opacity:.32,depthWrite:false,envMapIntensity:1.4});
+ const clearSolid=std({color:0xdfeaf3,roughness:.1,metalness:0,transparent:true,opacity:.5,depthWrite:false});
+ const blue=std({color:0x1f6fe0,roughness:.5});
+ // corps : 21,5 × 11,7 × 8 mm, avant légèrement chanfreiné
+ const sh=new T.Shape();sh.moveTo(-11,-4);sh.lineTo(10.75,-4);sh.lineTo(10.75,2.6);sh.lineTo(9.6,4);sh.lineTo(-11,4);sh.lineTo(-11,-4);
+ const body=new T.Mesh(new T.ExtrudeGeometry(sh,{depth:11.7,bevelEnabled:true,bevelSize:.35,bevelThickness:.35,bevelSegments:2}),clear);
+ body.rotation.x=PI/2;body.position.y=5.85;body.renderOrder=3;p.add(body);
+ // 8 lames dorées à l'avant (dessus), pas de 1,02 mm
+ for(let i=0;i<8;i++){const y=-3.57+i*1.02;box(p,3.2,.32,2.2,gold,8.6,y,2.6)}
+ // 8 fils T568B : blanc/orange, orange, blanc/vert, bleu, blanc/bleu, vert, blanc/marron, marron
+ const wc=[0xf5f2ea,0xf28a1e,0xf5f2ea,0x1f5fd6,0xf5f2ea,0x2fa84f,0xf5f2ea,0x7a4a26],stripe=[0xf28a1e,null,0x2fa84f,null,0x1f5fd6,null,0x7a4a26,null];
+ wc.forEach((c,i)=>{const y=-3.57+i*1.02;const w=new T.Mesh(new T.CylinderGeometry(.44,.44,15,10),std({color:c,roughness:.45}));w.rotation.z=PI/2;w.position.set(.2,y,1.2);p.add(w);
+  if(stripe[i]){for(let k=0;k<5;k++){const b=new T.Mesh(new T.CylinderGeometry(.46,.46,.9,10),std({color:stripe[i],roughness:.45}));b.rotation.z=PI/2;b.position.set(-5.5+k*2.8,y,1.2);p.add(b)}}});
+ // gaine du câble qui entre dans le corps + barre de sertissage
+ const jk=new T.Mesh(new T.CylinderGeometry(2.9,2.9,7,24),blue);jk.rotation.z=PI/2;jk.position.set(-7.6,0,-.6);p.add(jk);
+ box(p,2.2,9.6,1.4,clearSolid,-4.2,0,3.2).renderOrder=3;
+ // loquet : languette inclinée sous le corps
+ const latch=new T.Mesh(new T.BoxGeometry(14,5.2,1),clearSolid);latch.position.set(.5,0,-5);latch.rotation.y=-.16;latch.renderOrder=3;p.add(latch);
+ // manchon (boot) et capot qui protège le loquet
+ const boot=new T.Mesh(new T.CylinderGeometry(3.6,6.2,15,28),blue);boot.rotation.z=PI/2;boot.position.x=-18.5;boot.castShadow=true;p.add(boot);
+ const hood=new T.Mesh(new T.ExtrudeGeometry(rrect(9,6.4,2.2),{depth:1.6,bevelEnabled:true,bevelSize:.5,bevelThickness:.5,bevelSegments:2}),blue);hood.position.set(-10,0,-6.6);p.add(hood);
+ for(let k=0;k<4;k++){const r=new T.Mesh(new T.TorusGeometry(4.4-k*.45,.32,8,28),blue);r.rotation.y=PI/2;r.position.x=-21-k*2.6;p.add(r)}
+ return p}
 function c13Plug(){const p=new T.Group(),rm=rubM(0x111214);plugBody(p,30,24,16,rm,5);box(p,.3,4,1.6,std({color:0x030304}),15.2,-6,1.2);box(p,.3,4,1.6,std({color:0x030304}),15.2,6,1.2);box(p,.3,1.6,4,std({color:0x030304}),15.2,0,-3.6);relief(p,-34,4,5.6,14,rm);return p}
 function schukoPlug(){const p=new T.Group(),rm=rubM(0x111214);const wb=new T.Mesh(new T.CylinderGeometry(10,14,22,28),rm);wb.rotation.z=PI/2;wb.castShadow=true;p.add(wb);
  const fc=new T.Mesh(new T.CylinderGeometry(18,18,4,40),rm);fc.rotation.z=PI/2;fc.position.x=12;p.add(fc);[-4.8,4.8].forEach(y=>{const pn=new T.Mesh(new T.CylinderGeometry(2,2,19,16),nickel);pn.rotation.z=PI/2;pn.position.set(23,y,0);pn.castShadow=true;p.add(pn)});relief(p,-14,4,6,10,rm);return p}
@@ -1273,7 +1296,7 @@ function cableKit(mkA,mkB,offA,offB,r0,col,flat){const outer=new T.Group(),a=mkA
 const dpCableP=()=>cableKit(dpPlug,dpPlug,40,40,3,0x121316);
 const sataCableP=()=>cableKit(sataPlug,sataPlug,14,14,2.6,0xd8222a,true);
 const usbCableP=()=>cableKit(usbAPlug,usbCPlug,36,30,2.2,0x121316);
-const ethCableP=()=>cableKit(rj45Plug,rj45Plug,26,26,2.8,0x1f6fe0);
+const ethCableP=()=>cableKit(rj45Plug,rj45Plug,26,26,2.6,0x1f6fe0);
 const powerCableP=()=>cableKit(schukoPlug,c13Plug,19,41,3.6,0x111214);
 function sataPowerCableP(){const o=cableKit(sataPowerPlug,sataPowerPlug,14,14,1,0x111214);o.children.pop();
  const cols=[0xf2c230,0x111214,0xd8222a,0x111214,0xf28a1e];cols.forEach((c,i)=>{const y=-8+i*4;o.add(ptube([[-80-y,-26,0],[-84-y*.6,10,2],[-60-y*.4,70+y*.2,4],[0,92+y*.5,5],[60+y*.4,70+y*.2,4],[84+y*.6,10,2],[80+y,-26,0]],1.1,c,140))});return o}
@@ -1333,9 +1356,9 @@ function viewCtl(onAuto){
 .vw button.vb{height:38px;min-width:54px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:rgba(255,255,255,.72);font:600 13px/1 system-ui,-apple-system,Segoe UI,sans-serif;cursor:pointer;display:grid;place-items:center}
 .vw button.vb:hover{background:rgba(255,255,255,.08);color:#fff}.vw button.vb:active{background:#ff4f00;color:#fff}.vw button.vb svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .vw i{height:1px;margin:2px 8px;background:rgba(255,255,255,.14)}
-.vhint{position:absolute;left:50%;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 112px);transform:translateX(-50%);max-width:min(560px,calc(100vw - 150px));padding:9px 14px;border-radius:999px;background:rgba(20,22,26,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);color:rgba(255,255,255,.8);font:500 12.5px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;text-align:center;pointer-events:none;transition:opacity .5s;z-index:5}
+.vhint{position:absolute;left:50%;width:max-content;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 112px);transform:translateX(-50%);max-width:min(560px,calc(100cqw - 150px));padding:9px 14px;border-radius:999px;background:rgba(20,22,26,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);color:rgba(255,255,255,.8);font:500 12.5px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;text-align:center;pointer-events:none;transition:opacity .5s;z-index:5}
 @media(max-height:430px){.vw button.vb{height:32px;min-width:48px;font-size:12px}}
-@media(max-width:520px){.vhint{max-width:calc(100vw - 24px)}}`;
+@media(max-width:520px){.vhint{max-width:calc(100cqw - 24px)}}`;
  const vw=$doc.createElement('div');vw.className='vw';vw.setAttribute('role','group');vw.setAttribute('aria-label','Vues');
  vw.innerHTML=`<button class="vb" data-v="home" title="Recentrer (double-tap)" aria-label="Recentrer"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><circle cx="12" cy="12" r="2"/></svg></button><i></i><button class="vb" data-v="f">Face</button><button class="vb" data-v="b">Dos</button><button class="vb" data-v="t">Haut</button><button class="vb" data-v="u">Bas</button><button class="vb" data-v="s">Côté</button>`;
  vw.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>view(b.dataset.v),sig));

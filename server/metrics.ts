@@ -1,5 +1,5 @@
 import type { MiddlewareHandler } from "hono";
-import { monitorEventLoopDelay } from "node:perf_hooks";
+import * as perfHooks from "node:perf_hooks";
 
 /**
  * Mesures du serveur en mémoire (aucune base, aucun coût) : requêtes/s, latences, erreurs, requêtes en cours.
@@ -44,8 +44,18 @@ let inflight = 0;
 let peakInflight = 0;
 let startedAt = Date.now();
 let total = 0;
-const loop = monitorEventLoopDelay({ resolution: 20 });
-loop.enable();
+// Retard du processus : disponible sous Node seulement (absent sur Cloudflare Workers)
+type Histo = { percentile(p: number): number; max: number; reset(): void };
+const loop: Histo = (() => {
+  try {
+    const h = (perfHooks as unknown as { monitorEventLoopDelay?: (o: { resolution: number }) => Histo & { enable(): void } }).monitorEventLoopDelay?.({ resolution: 20 });
+    if (h) {
+      h.enable();
+      return h;
+    }
+  } catch {}
+  return { percentile: () => 0, max: 0, reset: () => {} };
+})();
 
 const percentile = (arr: number[], p: number) => {
   if (!arr.length) return 0;
@@ -141,7 +151,10 @@ export function snapshot() {
   const lat60 = recent.flatMap((b) => b.lat);
   const n60 = recent.reduce((s, b) => s + b.n, 0);
   const last10 = buckets.filter((b) => b.t >= nowT - 10).reduce((s, b) => s + b.n, 0);
-  const mem = process.memoryUsage();
+  let mem = { rss: 0, heapUsed: 0 };
+  try {
+    mem = process.memoryUsage();
+  } catch {}
   return {
     now,
     uptime_s: Math.round((now - startedAt) / 1000),

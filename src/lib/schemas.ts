@@ -60,6 +60,12 @@ export const antiCheatSchema = z
     max_violations: z.number().int().min(0).max(100).default(0),
     one_question_per_page: z.boolean().default(false),
     lock_navigation: z.boolean().default(false),
+    /** Minuteur : « exam » = un seul pour tout le test, « question » = un par question (mode question par question) */
+    timer_mode: z.enum(["exam", "question"]).default("exam"),
+    /** Temps par question (secondes), pour toutes les questions */
+    question_seconds: z.number().int().min(5).max(7200).default(60),
+    /** Temps propre à certaines questions : { id de question: secondes } */
+    question_times: z.record(z.string(), z.number().int().min(5).max(7200)).default({}),
   })
   .partial();
 
@@ -90,7 +96,8 @@ export const questionSchema = z.object({
   id: z.string().uuid().optional(),
   type: z.enum(QUESTION_TYPES),
   prompt: z.string().max(20000),
-  options: z.array(z.object({ id: z.string().max(40), label: z.string().max(2000) })).max(30).default([]),
+  /** image : chemin privé d'une image (choix illustré) */
+  options: z.array(z.object({ id: z.string().max(40), label: z.string().max(2000), image: z.string().max(500).nullable().optional() })).max(30).default([]),
   /** single/multiple/true_false : ids d'options ; short_text : réponses acceptées ; number : { value, tolerance } */
   correct: z.any().optional(),
   points: z.number().min(0).max(1000).default(1),

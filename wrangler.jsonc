@@ -1,0 +1,22 @@
+{
+  // Cloudflare Workers : API Hono (server/worker.ts) + application React compilée (dist/)
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "academia",
+  "main": "server/worker.ts",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "tsconfig": "./tsconfig.server.json",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": { "enabled": true },
+  // Le Worker s'exécute près de la base (moins d'allers-retours lents)
+  "placement": { "mode": "smart" },
+  // Base : connexion DIRECTE à Neon, sans Hyperdrive (pas de quota journalier).
+  // L'adresse est un secret :  npx wrangler secret put DATABASE_URL   (URL Neon « pooled », avec -pooler)
+  // Pour revenir à Hyperdrive plus tard : "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "…" }]
+  "vars": { "REALTIME_SSE": "off" }
+}

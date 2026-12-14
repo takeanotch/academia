@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { route, body, bad } from "@/lib/api";
+import { currentScope } from "@/lib/runtime-scope";
 import { cleanupLoadTest, countRealStudents, getLoadState, isBusy, runLoadTest, stopLoadTest } from "../../../loadtest";
 
 /** État du test de charge + nombre d'étudiants réels (pour proposer « autant que mes étudiants »). */
@@ -15,6 +16,7 @@ const schema = z.object({
 
 /** Lance un test de charge (faux test + faux étudiants, supprimés à la fin). */
 export const POST = route(async (req) => {
+  if (currentScope()) throw bad("Sur Cloudflare Workers, lancez le test depuis votre PC : npm run loadtest -- --url https://votre-site --students 600");
   if (isBusy()) throw bad("Un test de charge est déjà en cours.");
   const d = await body(req, schema);
   void runLoadTest(d);

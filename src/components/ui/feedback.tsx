@@ -18,9 +18,10 @@ const tones: Record<Tone, string> = {
 
 export function Badge({ tone = "gray", children, className, dot }: { tone?: Tone; children: ReactNode; className?: string; dot?: boolean }) {
   return (
-    <span className={cn("inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", tones[tone], className)}>
-      {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
-      {children}
+    // max-w-full + troncature : un badge long (nom de cours…) ne sort jamais de sa carte sur mobile
+    <span className={cn("inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset", tones[tone], className)}>
+      {dot && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />}
+      {typeof children === "string" ? <span className="truncate">{children}</span> : children}
     </span>
   );
 }

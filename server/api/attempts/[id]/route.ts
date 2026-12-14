@@ -1,6 +1,6 @@
 import { route } from "@/lib/api";
 import { sql } from "@/lib/db";
-import { enforceDeadline, loadAttempt, resultsVisible, seededShuffle } from "@/lib/attempts";
+import { enforceDeadline, gradeIfNeeded, loadAttempt, resultsVisible, seededShuffle, withOptionImages } from "@/lib/attempts";
 import { signedUrl } from "@/lib/storage";
 
 export const GET = route(async (_req, { params, user }) => {
@@ -8,6 +8,7 @@ export const GET = route(async (_req, { params, user }) => {
   let { a } = loaded;
   const { isStaff } = loaded;
   if (a.status === "in_progress" && (await enforceDeadline(a))) a = (await loadAttempt(params.id, user)).a;
+  else if (await gradeIfNeeded(a)) a = (await loadAttempt(params.id, user)).a;
 
   const questions = await sql`select * from exam_questions where exam_id = ${a.exam_id} order by position`;
   const answers = await sql`select question_id, answer, file_name, file_path, is_correct, auto_points, manual_points, feedback from exam_answers where attempt_id = ${params.id}`;
@@ -25,7 +26,7 @@ export const GET = route(async (_req, { params, user }) => {
   const qs = await Promise.all(
     ordered.map(async (q) => {
       const ans = byQ.get(q.id);
-      const opts = q.options as { id: string; label: string }[];
+      const opts = await withOptionImages(q.options as { id: string; label: string; image?: string | null }[], 3 * 3600);
       return {
         id: q.id,
         type: q.type,

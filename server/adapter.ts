@@ -1,5 +1,6 @@
 import type { Context, Hono } from "hono";
 import { als, parseCookies, type RequestContext } from "./shims/context";
+import { currentScope } from "../src/lib/runtime-scope";
 
 type NextHandler = (req: Request & { nextUrl: URL }, ctx: { params: Promise<Record<string, string>> }) => Promise<Response> | Response;
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -21,7 +22,12 @@ async function run(c: Context, handler: NextHandler): Promise<Response> {
     }
   }
   // Tâches « après la réponse » (notifications push…)
-  if (rc.after.length) setImmediate(() => rc.after.forEach((f) => Promise.resolve().then(f).catch((e) => console.warn("[after]", e?.message || e))));
+  if (rc.after.length) {
+    const runAfter = () => Promise.all(rc.after.map((f) => Promise.resolve().then(f).catch((e) => console.warn("[after]", e?.message || e))));
+    const sc = currentScope();
+    if (sc) sc.pending.push(runAfter()); // Workers : terminé via ctx.waitUntil
+    else setTimeout(runAfter, 0);
+  }
   return out;
 }
 

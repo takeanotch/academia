@@ -312,8 +312,8 @@ function SheetPage() {
               })}
             </div>
             {sheet.assessments.some((a) => a.kind === "exam") && (
-              <p className="flex items-center gap-1.5 text-xs text-faint">
-                <Laptop className="h-3.5 w-3.5" /> Colonnes « TL » : tests passés sur l&apos;app (meilleure note, lecture seule — la correction se fait dans{" "}
+              <p className="text-xs leading-relaxed text-faint">
+                <Laptop className="mr-1 inline h-3.5 w-3.5 align-[-2px]" /> Colonnes « TL » : tests passés sur l&apos;app (meilleure note, lecture seule — la correction se fait dans{" "}
                 <Link href="/dashboard/exams" className="text-accent hover:underline">
                   Tests en ligne
                 </Link>

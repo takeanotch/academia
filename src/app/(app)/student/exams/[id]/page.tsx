@@ -56,7 +56,7 @@ export default function StudentExam({ params }: { params: Promise<{ id: string }
   if (!e) return <PageLoader label="Chargement du test…" />;
   const inProg = e.attempts.find((a) => a.status === "in_progress");
   const canStart = e.availability === "open" && (inProg || e.attempts.length < e.max_attempts);
-  const rules = Object.entries(e.settings || {}).filter(([k, v]) => v === true && !["one_question_per_page"].includes(k)).length;
+  const rules = Object.entries(e.settings || {}).filter(([k, v]) => v === true && !["one_question_per_page", "lock_navigation"].includes(k)).length;
 
   return (
     <>

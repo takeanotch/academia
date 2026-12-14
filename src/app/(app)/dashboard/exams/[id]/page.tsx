@@ -7,14 +7,18 @@ import {
   CalendarClock,
   CheckCheck,
   FileText,
+  GalleryHorizontal,
+  LayoutList,
   Link2,
   ListChecks,
   Plus,
   Radio,
   Save,
   Send,
+  RotateCcw,
   Settings2,
   ShieldCheck,
+  Timer,
   Trash2,
   Upload,
   Users,
@@ -22,14 +26,15 @@ import {
 } from "lucide-react";
 import { Card, CardHeader, PageHeader } from "@/components/ui/layout";
 import { Tabs, TabsLayout, useTabState } from "@/components/ui/tabs";
-import { AntiCheatPanel, activeRules, type AntiCheat as AntiCheatSettings } from "@/components/exam/anti-cheat";
+import { AntiCheatPanel, activeRules, antiCheatOnly, type AntiCheat as AntiCheatSettings } from "@/components/exam/anti-cheat";
+import { DEFAULT_QUESTION_SECONDS, fmtSeconds, totalSeconds } from "@/lib/exam-flow";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Switch, Textarea } from "@/components/ui/form";
 import { Avatar, Badge, EmptyState, PageLoader, Loader } from "@/components/ui/feedback";
 import { MenuItem, Popover, useConfirm } from "@/components/ui/overlay";
 import { useToast } from "@/components/ui/toast";
 import { DataTable, type Column } from "@/components/data-table/data-table";
-import { QuestionEditor, Q_TYPES, newQuestion, type QDraft, type QType } from "@/components/exam/question-editor";
+import { QuestionEditor, Q_TYPES, newQuestion, type QDraft, type QType, uploadPendingFiles, hasPendingFiles } from "@/components/exam/question-editor";
 import { DocList, UploadModal, type Doc } from "@/components/documents-panel";
 import { EXAM_STATUS } from "@/components/exam/shared";
 import { useQuery } from "@/hooks/use-query";
@@ -114,14 +119,23 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
   const saveQuestions = useCallback(async () => {
     setSaving(true);
     try {
+      // 1. Les images/fichiers choisis partent seulement maintenant
+      let list = questions;
+      const pending = list.filter(hasPendingFiles).length;
+      if (pending) {
+        toast.info("Envoi des images…", `${pending} question(s)`);
+        list = await Promise.all(list.map((q) => (hasPendingFiles(q) ? uploadPendingFiles(q) : q)));
+        setQuestions(list); // déjà envoyées : pas de nouvel envoi si l'enregistrement échoue ensuite
+      }
+      // 2. Enregistrement des questions
       await api(`/api/exams/${id}/questions`, {
         method: "PUT",
         body: {
-          questions: questions.map((q) => ({
+          questions: list.map((q) => ({
             id: q.id,
             type: q.type,
             prompt: q.prompt,
-            options: q.options.filter((o) => o.label.trim() || q.type === "true_false"),
+            options: q.options.filter((o) => o.label.trim() || o.image || q.type === "true_false").map((o) => ({ id: o.id, label: o.label, image: o.image ?? null })),
             correct: q.correct,
             points: Number(q.points) || 0,
             explanation: q.explanation,
@@ -132,7 +146,7 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
         },
       });
       setDirty(false);
-      toast.success("Questions enregistrées", `${questions.length} question(s) · ${fmtScore(total)} pts`);
+      toast.success("Questions enregistrées", `${list.length} question(s) · ${fmtScore(total)} pts`);
       refetch();
     } catch (e) {
       toast.error((e as Error).message);
@@ -183,7 +197,11 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
             </Badge>
             <Badge>{questions.length} question(s)</Badge>
             <Badge tone="blue">{fmtScore(total)} pts</Badge>
-            {exam.duration_minutes && <Badge tone="purple">{exam.duration_minutes} min</Badge>}
+            {exam.settings?.timer_mode === "question" ? (
+              <Badge tone="purple">Minuteur par question</Badge>
+            ) : (
+              exam.duration_minutes && <Badge tone="purple">{exam.duration_minutes} min</Badge>
+            )}
             <button onClick={() => setTab("anticheat")}>
               <Badge tone={activeRules(exam.settings || {}) ? "green" : "gray"}>
                 <ShieldCheck className="h-3 w-3" /> Anti-triche : {activeRules(exam.settings || {}) ? `${activeRules(exam.settings || {})} règle(s)` : "désactivé"}
@@ -278,12 +296,13 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
               <EmptyState icon={<Plus className="h-5 w-5" />} title="Aucune question" description="Ajoutez des questions à choix, des questions ouvertes ou un dépôt de fichier." />
             </Card>
           )}
-          <div className="sticky bottom-4 z-10 flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface/95 p-3 backdrop-blur">
+          <div className="sticky bottom-2 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface/95 p-2.5 shadow-lg backdrop-blur sm:bottom-4 sm:flex-nowrap sm:justify-between sm:gap-3 sm:p-3">
             <Popover
               width={280}
               trigger={({ toggle }) => (
-                <Button variant="outline" icon={<Plus className="h-4 w-4" />} onClick={toggle}>
-                  Ajouter une question
+                <Button variant="outline" icon={<Plus className="h-4 w-4" />} onClick={toggle} className="whitespace-nowrap">
+                  <span className="sm:hidden">Question</span>
+                  <span className="hidden sm:inline">Ajouter une question</span>
                 </Button>
               )}
             >
@@ -304,11 +323,12 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
                 ))
               }
             </Popover>
-            <span className="text-sm text-muted">
-              Total : <b className="text-fg">{fmtScore(total)} pts</b> {dirty && <span className="ml-2 text-amber-600">· modifications non enregistrées</span>}
+            <span className="order-first w-full whitespace-nowrap text-center text-sm text-muted sm:order-none sm:w-auto">
+              Total : <b className="text-fg">{fmtScore(total)} pts</b>
+              {dirty && <span className="ml-2 text-amber-600">· non enregistré</span>}
             </span>
-            <Button variant="primary" loading={saving} disabled={!dirty} icon={<Save className="h-4 w-4" />} onClick={saveQuestions}>
-              Enregistrer <span className="text-xs opacity-60">Ctrl+S</span>
+            <Button variant="primary" loading={saving} disabled={!dirty} icon={<Save className="h-4 w-4" />} onClick={saveQuestions} className="ml-auto whitespace-nowrap sm:ml-0">
+              Enregistrer <span className="hidden text-xs opacity-60 sm:inline">Ctrl+S</span>
             </Button>
           </div>
         </div>
@@ -325,14 +345,13 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
 /* ═══════════════ Paramètres (onglets verticaux) ═══════════════ */
 function SettingsTab({ exam, onSave, total }: { exam: Exam; onSave: (b: Record<string, unknown>, msg?: string) => Promise<void>; total: number }) {
   const toast = useToast();
-  const [section, setSection] = useState<"info" | "schedule" | "grading" | "link">("info");
+  const [section, setSection] = useState<"info" | "schedule" | "flow" | "grading" | "link">("info");
   const [f, setF] = useState({
     title: exam.title,
     description: exam.description || "",
     instructions: exam.instructions || "",
     starts_at: toLocalInput(exam.starts_at),
     ends_at: toLocalInput(exam.ends_at),
-    duration_minutes: exam.duration_minutes?.toString() || "",
     max_attempts: exam.max_attempts,
     shuffle_questions: exam.shuffle_questions,
     shuffle_options: exam.shuffle_options,
@@ -356,7 +375,6 @@ function SettingsTab({ exam, onSave, total }: { exam: Exam; onSave: (b: Record<s
       instructions: f.instructions || null,
       starts_at: f.starts_at ? new Date(f.starts_at).toISOString() : null,
       ends_at: f.ends_at ? new Date(f.ends_at).toISOString() : null,
-      duration_minutes: f.duration_minutes ? Number(f.duration_minutes) : null,
       max_attempts: Number(f.max_attempts) || 1,
       shuffle_questions: f.shuffle_questions,
       shuffle_options: f.shuffle_options,
@@ -393,7 +411,8 @@ function SettingsTab({ exam, onSave, total }: { exam: Exam; onSave: (b: Record<s
           onChange={setSection}
           items={[
             { value: "info", label: "Informations", icon: <FileText />, description: "Titre, description, consignes" },
-            { value: "schedule", label: "Planification", icon: <CalendarClock />, description: "Ouverture, durée, tentatives" },
+            { value: "schedule", label: "Planification", icon: <CalendarClock />, description: "Ouverture, fermeture, tentatives" },
+            { value: "flow", label: "Déroulement", icon: <Timer />, description: "Affichage, retour, minuteur" },
             { value: "grading", label: "Correction", icon: <CheckCheck />, description: "Mélange, points, résultats" },
             { value: "link", label: "Lien avec les cotes", icon: <Link2 />, description: "Report automatique de la note" },
           ]}
@@ -419,16 +438,13 @@ function SettingsTab({ exam, onSave, total }: { exam: Exam; onSave: (b: Record<s
       )}
       {section === "schedule" && (
         <Card>
-          <CardHeader title="Planification & chronométrage" />
+          <CardHeader title="Planification" description="La durée et le minuteur se règlent dans « Déroulement »" />
           <div className="grid gap-4 p-5 sm:grid-cols-2">
             <Field label="Ouverture" hint="vide = dès la publication">
               <Input type="datetime-local" value={f.starts_at} onChange={(e) => setF({ ...f, starts_at: e.target.value })} />
             </Field>
             <Field label="Fermeture" hint="vide = sans limite">
               <Input type="datetime-local" value={f.ends_at} onChange={(e) => setF({ ...f, ends_at: e.target.value })} />
-            </Field>
-            <Field label="Durée (minutes)" hint="chronomètre par étudiant ; vide = libre">
-              <Input type="number" min={1} value={f.duration_minutes} onChange={(e) => setF({ ...f, duration_minutes: e.target.value })} />
             </Field>
             <Field label="Tentatives autorisées">
               <Input type="number" min={1} max={50} value={f.max_attempts} onChange={(e) => setF({ ...f, max_attempts: Number(e.target.value) })} />
@@ -437,6 +453,7 @@ function SettingsTab({ exam, onSave, total }: { exam: Exam; onSave: (b: Record<s
           {footer}
         </Card>
       )}
+      {section === "flow" && <FlowSection exam={exam} onSave={onSave} />}
       {section === "grading" && (
         <Card>
           <CardHeader title="Correction & résultats" />
@@ -503,6 +520,192 @@ function SettingsTab({ exam, onSave, total }: { exam: Exam; onSave: (b: Record<s
   );
 }
 
+/* ═══════════════ Déroulement : affichage, retour en arrière, minuteur ═══════════════ */
+function FlowSection({ exam, onSave }: { exam: Exam; onSave: (b: Record<string, unknown>, msg?: string) => Promise<void> }) {
+  const st = exam.settings || {};
+  const [perPage, setPerPage] = useState(Boolean(st.one_question_per_page || st.lock_navigation || st.timer_mode === "question"));
+  const [canGoBack, setCanGoBack] = useState(!st.lock_navigation);
+  const [mode, setMode] = useState<"exam" | "question">(st.timer_mode === "question" ? "question" : "exam");
+  const [duration, setDuration] = useState(exam.duration_minutes?.toString() || "");
+  const [perQ, setPerQ] = useState(String(st.question_seconds || DEFAULT_QUESTION_SECONDS));
+  const [times, setTimes] = useState<Record<string, string>>(() =>
+    Object.fromEntries(Object.entries(st.question_times || {}).map(([k, v]) => [k, String(v)]))
+  );
+  const [saving, setSaving] = useState(false);
+
+  const qMode = perPage && mode === "question";
+  const def = Math.max(5, Number(perQ) || DEFAULT_QUESTION_SECONDS);
+  const own = Object.fromEntries(
+    Object.entries(times)
+      .filter(([id, v]) => Number(v) >= 5 && exam.questions.some((q) => q.id === id))
+      .map(([id, v]) => [id, Math.min(7200, Math.round(Number(v)))])
+  );
+  const total = totalSeconds({ question_seconds: def, question_times: own }, exam.questions.map((q) => q.id));
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      await onSave(
+        {
+          duration_minutes: !qMode && duration ? Number(duration) : null,
+          settings: {
+            one_question_per_page: perPage,
+            lock_navigation: perPage && (qMode || !canGoBack),
+            timer_mode: qMode ? "question" : "exam",
+            question_seconds: Math.min(7200, def),
+            question_times: own,
+          },
+        },
+        "Déroulement enregistré"
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader title="Déroulement du test" description="Comment l'étudiant voit les questions et combien de temps il a" />
+      <div className="space-y-6 p-4 sm:p-5">
+        <div>
+          <p className="mb-2 text-xs font-medium text-muted">Affichage des questions</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Choice
+              on={!perPage}
+              onClick={() => (setPerPage(false), setMode("exam"))}
+              icon={<LayoutList />}
+              title="Tout sur une page"
+              desc="Toutes les questions l'une sous l'autre"
+            />
+            <Choice on={perPage} onClick={() => setPerPage(true)} icon={<GalleryHorizontal />} title="Question par question" desc="Une question à la fois, bouton « Suivante »" />
+          </div>
+          {perPage && (
+            <div className="mt-3 rounded-xl border border-line px-4 py-3">
+              <Switch
+                checked={canGoBack && !qMode}
+                disabled={qMode}
+                onChange={setCanGoBack}
+                label="Permettre de revenir en arrière"
+                description={qMode ? "Impossible avec un minuteur par question" : "L'étudiant peut revoir et modifier les questions précédentes"}
+              />
+            </div>
+          )}
+        </div>
+
+        <div>
+          <p className="mb-2 text-xs font-medium text-muted">Minuteur</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Choice on={!qMode} onClick={() => setMode("exam")} icon={<Timer />} title="Pour tout le test" desc="Un seul chronomètre pour l'ensemble" />
+            <Choice
+              on={qMode}
+              disabled={!perPage}
+              onClick={() => setMode("question")}
+              icon={<GalleryHorizontal />}
+              title="Par question"
+              desc={perPage ? "Chaque question a son propre temps" : "Choisissez d'abord « Question par question »"}
+            />
+          </div>
+
+          {!qMode ? (
+            <Field label="Durée du test (minutes)" hint="vide = temps libre" className="mt-4 max-w-xs">
+              <Input type="number" min={1} value={duration} onChange={(e) => setDuration(e.target.value)} placeholder="Libre" />
+            </Field>
+          ) : (
+            <div className="mt-4 space-y-4">
+              <div className="rounded-xl border border-line p-4">
+                <p className="text-sm font-medium">Temps pour chaque question</p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Input type="number" min={5} max={7200} value={perQ} onChange={(e) => setPerQ(e.target.value)} className="h-9 w-24" />
+                  <span className="text-sm text-muted">secondes</span>
+                  <span className="text-sm font-medium">= {fmtSeconds(def)}</span>
+                </div>
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {[30, 60, 90, 120, 300].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setPerQ(String(v))}
+                      className={cn("rounded-full border px-3 py-1 text-xs transition", def === v ? "border-brand-500 bg-accent-soft text-accent" : "border-line hover:bg-hover")}
+                    >
+                      {fmtSeconds(v)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-line">
+                <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+                  <div className="min-w-[13rem] flex-1">
+                    <p className="text-sm font-medium">Temps différent pour certaines questions</p>
+                    <p className="text-xs text-muted">Laissez vide pour garder {fmtSeconds(def)}</p>
+                  </div>
+                  {Object.keys(own).length > 0 && (
+                    <Button size="sm" variant="ghost" icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => setTimes({})}>
+                      Même temps pour toutes
+                    </Button>
+                  )}
+                </div>
+                {exam.questions.length ? (
+                  <ul className="divide-y divide-line">
+                    {exam.questions.map((q, i) => (
+                      <li key={q.id} className="flex items-center gap-3 px-4 py-2.5">
+                        <span className="grid h-6 min-w-6 shrink-0 place-items-center rounded-md bg-hover px-1 text-xs font-semibold text-muted tabular">{i + 1}</span>
+                        <span className="min-w-0 flex-1 truncate text-sm">{q.prompt || <i className="text-faint">Sans énoncé</i>}</span>
+                        <Input
+                          type="number"
+                          min={5}
+                          max={7200}
+                          value={times[q.id] ?? ""}
+                          placeholder={String(def)}
+                          onChange={(e) => setTimes((t) => ({ ...t, [q.id]: e.target.value }))}
+                          className={cn("h-8 w-20 shrink-0 text-right", own[q.id] && "border-brand-500")}
+                        />
+                        <span className="w-4 shrink-0 text-xs text-muted">s</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="px-4 py-3 text-sm text-muted">Enregistrez d&apos;abord les questions du test.</p>
+                )}
+              </div>
+
+              <p className="rounded-xl bg-subtle px-4 py-3 text-sm text-muted">
+                Durée totale : <b className="text-fg">{fmtSeconds(total)}</b>. À la fin du temps d&apos;une question, la suivante s&apos;affiche toute seule ; le
+                temps non utilisé n&apos;est pas reporté et l&apos;étudiant ne peut pas revenir en arrière.
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="flex justify-end border-t border-line px-5 py-3">
+        <Button variant="primary" loading={saving} icon={<Save className="h-4 w-4" />} onClick={save}>
+          Enregistrer
+        </Button>
+      </div>
+    </Card>
+  );
+}
+
+function Choice({ on, onClick, icon, title, desc, disabled }: { on: boolean; onClick: () => void; icon: React.ReactNode; title: string; desc: string; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        "flex items-start gap-3 rounded-xl border p-3 text-left transition disabled:cursor-not-allowed disabled:opacity-50",
+        on ? "border-brand-500 bg-accent-soft" : "border-line hover:bg-hover"
+      )}
+    >
+      <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg [&>svg]:h-4 [&>svg]:w-4", on ? "bg-brand-500 text-white" : "bg-hover text-muted")}>{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-medium">{title}</span>
+        <span className="block text-xs text-muted">{desc}</span>
+      </span>
+    </button>
+  );
+}
+
 /* ═══════════════ Anti-triche (onglet dédié) ═══════════════ */
 function AntiCheatTab({ exam, onSave }: { exam: Exam; onSave: (b: Record<string, unknown>, msg?: string) => Promise<void> }) {
   const [ac, setAc] = useState<AntiCheatSettings>({ camera_interval_sec: 60, max_violations: 0, ...exam.settings });
@@ -519,7 +722,7 @@ function AntiCheatTab({ exam, onSave }: { exam: Exam; onSave: (b: Record<string,
         <AntiCheatPanel value={ac} onChange={setAc} />
       </div>
       <div className="flex justify-end border-t border-line px-5 py-3">
-        <Button variant="primary" icon={<Save className="h-4 w-4" />} onClick={() => onSave({ settings: ac }, "Anti-triche enregistré")}>
+        <Button variant="primary" icon={<Save className="h-4 w-4" />} onClick={() => onSave({ settings: antiCheatOnly(ac) }, "Anti-triche enregistré")}>
           Enregistrer l&apos;anti-triche
         </Button>
       </div>

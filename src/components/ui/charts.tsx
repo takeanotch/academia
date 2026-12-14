@@ -114,7 +114,7 @@ function ChartFrame({
         const y = `calc(${PLOT.top}px + (100% - ${PLOT.top + PLOT.bottom}px) * ${1 - t / top})`;
         return (
           <div key={t} className="pointer-events-none absolute flex items-center" style={{ top: y, left: 0, right: PLOT.right, transform: "translateY(-50%)" }}>
-            <span className="w-8 pr-2 text-right text-[11px] text-faint tabular">{format(t)}</span>
+            <span className="w-8 shrink-0 whitespace-nowrap pr-2 text-right text-[11px] text-faint tabular">{format(t)}</span>
             <div className={cn("h-px flex-1", t === 0 ? "bg-line-strong" : "border-t border-dashed border-line")} />
           </div>
         );

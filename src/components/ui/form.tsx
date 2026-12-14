@@ -169,8 +169,9 @@ export function Switch({
   if (!label) return sw;
   return (
     <div className="flex items-start justify-between gap-4 py-1">
-      <div className="min-w-0">
-        <div className="text-sm font-medium">{label}</div>
+      {/* Libellé court sans description : jamais coupé au milieu d'un mot */}
+      <div className={description ? "min-w-0" : "shrink-0"}>
+        <div className={cn("text-sm font-medium", !description && "whitespace-nowrap")}>{label}</div>
         {description && <div className="text-xs text-muted">{description}</div>}
       </div>
       {sw}

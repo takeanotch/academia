@@ -1,7 +1,6 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AlertCircle, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -44,7 +43,7 @@ function LoginForm() {
       )}
 
       <div>
-        <Label htmlFor="identifier">Identifiant</Label>
+        <Label htmlFor="identifier">Matricule, e-mail ou nom d&apos;utilisateur</Label>
         <Input
           id="identifier"
           autoFocus
@@ -52,21 +51,16 @@ function LoginForm() {
           value={identifier}
           onChange={(e) => setIdentifier(e.target.value)}
           icon={<User className="h-4 w-4" />}
-          placeholder="Nom d'utilisateur, e-mail ou matricule"
+          placeholder="Entrez votre matricule"
           className="h-10"
           required
         />
       </div>
 
       <div>
-        <div className="mb-1.5 flex items-center justify-between">
-          <label htmlFor="password" className="text-[13px] font-medium">
-            Mot de passe
-          </label>
-          <Link href="/forgot-password" className="text-xs font-medium text-accent hover:underline">
-            Mot de passe oublié ?
-          </Link>
-        </div>
+        <label htmlFor="password" className="mb-1.5 block text-[13px] font-medium">
+          Mot de passe
+        </label>
         <PasswordInput id="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" required />
       </div>
 

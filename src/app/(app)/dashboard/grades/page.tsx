@@ -419,14 +419,14 @@ function GradeEntry() {
                   key={a.id}
                   onClick={() => setAssessmentId(a.id)}
                   className={cn(
-                    "inline-flex h-9 items-center gap-2 rounded-lg border px-3 text-[13px] font-medium transition",
+                    "inline-flex h-9 max-w-full items-center gap-2 rounded-lg border px-3 text-[13px] font-medium transition",
                     a.id === assessmentId ? "border-primary bg-primary text-primary-fg" : "border-line bg-surface hover:bg-hover"
                   )}
                 >
-                  <span className="h-2 w-2 rounded-full" style={{ background: a.category_color }} />
-                  {a.label}
-                  {a.grouping_id && <Users2 className="h-3.5 w-3.5 opacity-70" aria-label="Évaluation de groupe" />}
-                  <span className={cn("text-xs", a.id === assessmentId ? "opacity-70" : "text-muted")}>/{a.max_score}</span>
+                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: a.category_color }} />
+                  <span className="truncate">{a.label}</span>
+                  {a.grouping_id && <Users2 className="h-3.5 w-3.5 shrink-0 opacity-70" aria-label="Évaluation de groupe" />}
+                  <span className={cn("shrink-0 whitespace-nowrap text-xs", a.id === assessmentId ? "opacity-70" : "text-muted")}>/{a.max_score}</span>
                 </button>
               ))}
               <Button size="md" variant="outline" icon={<Plus className="h-4 w-4" />} onClick={() => setNewA(true)} disabled={!courseId}>

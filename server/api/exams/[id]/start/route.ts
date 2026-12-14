@@ -2,6 +2,7 @@ import { route, notFound, forbidden, bad } from "@/lib/api";
 import { sql } from "@/lib/db";
 import { availability, finalizeAttempt, shuffle } from "@/lib/exams";
 import { emit } from "@/lib/realtime-server";
+import { perQuestionTimer, totalSeconds, type ExamFlow } from "@/lib/exam-flow";
 
 /** Démarre (ou reprend) une tentative pour l'étudiant connecté. */
 export const POST = route(async (req, { params, user }) => {
@@ -29,7 +30,13 @@ export const POST = route(async (req, { params, user }) => {
   const order = e.shuffle_questions ? shuffle(qs.map((q) => q.id as string)) : qs.map((q) => q.id as string);
 
   const now = Date.now();
-  let deadline: Date | null = e.duration_minutes ? new Date(now + e.duration_minutes * 60000) : null;
+  const flow = (e.settings || {}) as ExamFlow;
+  // Minuteur par question : l'heure limite du serveur = somme des temps + 2 min de marge (réseau, rechargement)
+  let deadline: Date | null = perQuestionTimer(flow)
+    ? new Date(now + totalSeconds(flow, order) * 1000 + 120_000)
+    : e.duration_minutes
+      ? new Date(now + e.duration_minutes * 60000)
+      : null;
   if (e.ends_at) {
     const end = new Date(e.ends_at);
     if (!deadline || end < deadline) deadline = end;

@@ -316,13 +316,15 @@ export function DataTable<T>(props: DataTableProps<T>) {
             <button
               key={t.v}
               onClick={() => setLayout(t.v)}
+              title={t.label}
+              aria-label={t.label}
               className={cn(
                 "inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium transition",
                 layout === t.v ? "bg-hover text-fg" : "text-muted hover:text-fg"
               )}
             >
               {t.icon}
-              {t.label}
+              <span className="hidden sm:inline">{t.label}</span>
             </button>
           ))}
           {/* Actualisation en arrière-plan (les données affichées restent visibles) */}
@@ -334,18 +336,18 @@ export function DataTable<T>(props: DataTableProps<T>) {
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-1">
           {searchOpen || search ? (
-            <SearchInput value={search} onChange={setSearch} placeholder={props.searchPlaceholder ?? "Rechercher…"} className="w-56" autoFocus />
+            <SearchInput value={search} onChange={setSearch} placeholder={props.searchPlaceholder ?? "Rechercher…"} className="order-last w-full sm:order-none sm:w-56" autoFocus />
           ) : (
-            <button onClick={() => setSearchOpen(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted hover:bg-hover hover:text-fg">
-              <Search className="h-4 w-4" /> Rechercher
+            <button onClick={() => setSearchOpen(true)} title="Rechercher" aria-label="Rechercher" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted hover:bg-hover hover:text-fg">
+              <Search className="h-4 w-4" /> <span className="hidden sm:inline">Rechercher</span>
             </button>
           )}
           <Popover
             width={240}
             align="end"
             trigger={({ toggle }) => (
-              <button onClick={toggle} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted hover:bg-hover hover:text-fg">
-                <SlidersHorizontal className="h-4 w-4" /> Masquer
+              <button onClick={toggle} title="Masquer des colonnes" aria-label="Masquer des colonnes" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted hover:bg-hover hover:text-fg">
+                <SlidersHorizontal className="h-4 w-4" /> <span className="hidden sm:inline">Masquer</span>
                 {view.hidden.length > 0 && <span className="rounded bg-hover px-1 text-[11px] tabular">{view.hidden.length}</span>}
               </button>
             )}
@@ -368,8 +370,8 @@ export function DataTable<T>(props: DataTableProps<T>) {
               })}
             </div>
           </Popover>
-          <button onClick={() => setCustomize(true)} className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted hover:bg-hover hover:text-fg">
-            <Settings2 className="h-4 w-4" /> Personnaliser
+          <button onClick={() => setCustomize(true)} title="Personnaliser la vue" aria-label="Personnaliser la vue" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[13px] text-muted hover:bg-hover hover:text-fg">
+            <Settings2 className="h-4 w-4" /> <span className="hidden sm:inline">Personnaliser</span>
           </button>
           <Popover
             width={220}
@@ -412,8 +414,8 @@ export function DataTable<T>(props: DataTableProps<T>) {
             width={250}
             align="end"
             trigger={({ toggle }) => (
-              <Button size="sm" variant="outline" onClick={toggle} icon={<Download className="h-4 w-4" />}>
-                Exporter
+              <Button size="sm" variant="outline" onClick={toggle} icon={<Download className="h-4 w-4" />} title="Exporter" aria-label="Exporter">
+                <span className="hidden sm:inline">Exporter</span>
               </Button>
             )}
           >

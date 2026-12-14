@@ -4,6 +4,7 @@ import { forbidden, notFound, HttpError } from "./api";
 import type { SessionUser } from "./auth";
 import { canManageCourse } from "./api";
 import { availability, finalizeAttempt } from "./exams";
+import { signedUrl } from "./storage";
 
 /** Délai de tolérance après l'heure limite (coupures réseau, envoi des dernières réponses). */
 export const GRACE_MS = 90_000;
@@ -112,4 +113,18 @@ export function lateSeconds(deadline: string | Date | null) {
   if (!deadline) return null;
   const late = Date.now() - new Date(deadline).getTime();
   return late > GRACE_MS ? Math.round(late / 1000) : null;
+}
+
+/** Copie déposée dont la correction (faite après la réponse) n'a pas abouti : on la corrige maintenant. */
+export async function gradeIfNeeded(a: { id: string; status: string; max_score: unknown; submit_reason?: string | null }) {
+  if (a.status !== "submitted" || a.max_score != null) return false;
+  await finalizeAttempt(a.id, a.submit_reason || "submit");
+  return true;
+}
+
+/** Options d'une question avec l'URL signée de leur image (choix illustrés). */
+export async function withOptionImages(opts: { id: string; label: string; image?: string | null }[] | null, seconds: number) {
+  return Promise.all(
+    (opts || []).map(async (o) => (o.image ? { ...o, image_url: await signedUrl(o.image, seconds).catch(() => null) } : o))
+  );
 }

@@ -12,7 +12,7 @@ let ro = null;
 const GAME_OPTS = opts;
 const TT = { ...THREE, OrbitControls, RoomEnvironment };
 const T=TT,L=133.35,H=31.25,TH=1.27,PX=15.36,PI=Math.PI;
-const r=new T.WebGLRenderer({antialias:true,alpha:true});
+const r=new T.WebGLRenderer({antialias:true,alpha:true,logarithmicDepthBuffer:true});
 r.setPixelRatio(Math.min(devicePixelRatio,2));r.outputEncoding=T.sRGBEncoding;
 r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=.88;r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;
 stage.appendChild(r.domElement);

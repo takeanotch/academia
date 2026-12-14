@@ -229,8 +229,8 @@ export default function FormBuilder({ params }: { params: Promise<{ id: string }
           </Card>
           {fields.map((f, i) => (
             <Card key={f._key} className="overflow-hidden">
-              <div className="flex items-center gap-2 border-b border-line bg-subtle/60 px-4 py-2">
-                <span className="text-xs font-semibold text-muted">#{i + 1}</span>
+              <div className="flex flex-wrap items-center gap-2 border-b border-line bg-subtle/60 px-3 py-2 sm:px-4">
+                <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-muted">#{i + 1}</span>
                 <Select size="sm" menuWidth={200} value={f.type} onChange={(e) => upd(i, { type: e.target.value as FieldType, options: hasOptions(e.target.value as FieldType) && !f.options.length ? [{ id: rid(), label: "" }, { id: rid(), label: "" }] : f.options })} className="w-44">
                   {TYPES.map((t) => (
                     <option key={t.type} value={t.type}>
@@ -238,7 +238,7 @@ export default function FormBuilder({ params }: { params: Promise<{ id: string }
                     </option>
                   ))}
                 </Select>
-                <div className="ml-auto flex items-center gap-1">
+                <div className="ml-auto flex shrink-0 items-center gap-1">
                   <Switch size="sm" checked={f.required} onChange={(v) => upd(i, { required: v })} label={<span className="text-xs">Obligatoire</span>} />
                   <Icon disabled={i === 0} onClick={() => (setFields((x) => { const a = [...x]; [a[i - 1], a[i]] = [a[i], a[i - 1]]; return a; }), setDirty(true))}>
                     <ArrowUp className="h-4 w-4" />

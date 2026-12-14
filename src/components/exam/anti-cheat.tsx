@@ -1,8 +1,9 @@
 "use client";
 
-import { Camera, ClipboardPaste, Copy, Eye, Keyboard, Lock, Maximize, Monitor, MousePointerClick, ScanEye, ScanFace } from "lucide-react";
+import { Camera, ClipboardPaste, Copy, Keyboard, Maximize, Monitor, MousePointerClick, ScanEye, ScanFace } from "lucide-react";
 import { Input, Switch } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
+import type { ExamFlow } from "@/lib/exam-flow";
 
 export type AntiCheat = {
   block_copy?: boolean;
@@ -16,9 +17,7 @@ export type AntiCheat = {
   camera_interval_sec?: number;
   ai_proctoring?: boolean;
   max_violations?: number;
-  one_question_per_page?: boolean;
-  lock_navigation?: boolean;
-};
+} & ExamFlow;
 
 export const AC_OPTIONS: { key: keyof AntiCheat; label: string; desc: string; icon: React.ReactNode }[] = [
   { key: "block_copy", label: "Bloquer copier / couper", desc: "Désactive Ctrl+C, Ctrl+X et la sélection de texte", icon: <Copy /> },
@@ -35,8 +34,6 @@ export const AC_OPTIONS: { key: keyof AntiCheat; label: string; desc: string; ic
     desc: "Analyse la caméra sur l'appareil : absence ou plusieurs visages, regard détourné, téléphone, livre (photo-preuve à chaque alerte)",
     icon: <ScanFace />,
   },
-  { key: "one_question_per_page", label: "Une question par page", desc: "Affichage question par question", icon: <Eye /> },
-  { key: "lock_navigation", label: "Navigation verrouillée", desc: "Impossible de revenir aux questions précédentes", icon: <Lock /> },
 ];
 
 export const AC_PRESETS: { id: string; label: string; desc: string; value: AntiCheat }[] = [
@@ -74,6 +71,14 @@ function toggle(value: AntiCheat, key: keyof AntiCheat, on: boolean): AntiCheat 
   if (key === "camera" && !on) next.ai_proctoring = false;
   return next;
 }
+
+/** Règles anti-triche seules (sans le déroulement : affichage, minuteur), chaque interrupteur explicite
+ *  pour qu'un préréglage puisse aussi désactiver une règle déjà enregistrée. */
+export const antiCheatOnly = (ac: AntiCheat): AntiCheat => {
+  const out: AntiCheat = { camera_interval_sec: ac.camera_interval_sec ?? 60, max_violations: ac.max_violations ?? 0 };
+  AC_OPTIONS.forEach((o) => ((out as Record<string, unknown>)[o.key] = Boolean(ac[o.key])));
+  return out;
+};
 
 export const activeRules = (ac: AntiCheat) => AC_OPTIONS.filter((o) => Boolean(ac[o.key])).length;
 

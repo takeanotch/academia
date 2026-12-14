@@ -9,7 +9,7 @@ const $doc={getElementById:(i)=>stage.parentElement.querySelector('#'+i),querySe
 let ro = null;
 const TT = { ...THREE, OrbitControls, RoomEnvironment };
 const T=TT,L=133.35,H=31.25,TH=1.27,PX=15.36,PI=Math.PI;
-const r=new T.WebGLRenderer({antialias:true,alpha:true});
+const r=new T.WebGLRenderer({antialias:true,alpha:true,logarithmicDepthBuffer:true});
 r.setPixelRatio(Math.min(devicePixelRatio,2));r.outputEncoding=T.sRGBEncoding;
 r.toneMapping=T.ACESFilmicToneMapping;r.toneMappingExposure=.88;r.shadowMap.enabled=true;r.shadowMap.type=T.PCFSoftShadowMap;
 stage.appendChild(r.domElement);
@@ -1090,9 +1090,9 @@ function viewCtl(onAuto){
 .vw button.vb{height:38px;min-width:54px;padding:0 10px;border:0;border-radius:999px;background:transparent;color:rgba(255,255,255,.72);font:600 13px/1 system-ui,-apple-system,Segoe UI,sans-serif;cursor:pointer;display:grid;place-items:center}
 .vw button.vb:hover{background:rgba(255,255,255,.08);color:#fff}.vw button.vb:active{background:#ff4f00;color:#fff}.vw button.vb svg{width:19px;height:19px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .vw i{height:1px;margin:2px 8px;background:rgba(255,255,255,.14)}
-.vhint{position:absolute;left:50%;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 112px);transform:translateX(-50%);max-width:min(560px,calc(100vw - 150px));padding:9px 14px;border-radius:999px;background:rgba(20,22,26,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);color:rgba(255,255,255,.8);font:500 12.5px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;text-align:center;pointer-events:none;transition:opacity .5s;z-index:5}
+.vhint{position:absolute;left:50%;width:max-content;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 112px);transform:translateX(-50%);max-width:min(560px,calc(100cqw - 150px));padding:9px 14px;border-radius:999px;background:rgba(20,22,26,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.1);color:rgba(255,255,255,.8);font:500 12.5px/1.35 system-ui,-apple-system,Segoe UI,sans-serif;text-align:center;pointer-events:none;transition:opacity .5s;z-index:5}
 @media(max-height:430px){.vw button.vb{height:32px;min-width:48px;font-size:12px}}
-@media(max-width:520px){.vhint{max-width:calc(100vw - 24px)}}`;
+@media(max-width:520px){.vhint{max-width:calc(100cqw - 24px)}}`;
  const vw=$doc.createElement('div');vw.className='vw';vw.setAttribute('role','group');vw.setAttribute('aria-label','Vues');
  vw.innerHTML=`<button class="vb" data-v="home" title="Recentrer (double-tap)" aria-label="Recentrer"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><circle cx="12" cy="12" r="2"/></svg></button><i></i><button class="vb" data-v="f">Face</button><button class="vb" data-v="b">Dos</button><button class="vb" data-v="t">Haut</button><button class="vb" data-v="u">Bas</button><button class="vb" data-v="s">Côté</button>`;
  vw.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>view(b.dataset.v),sig));

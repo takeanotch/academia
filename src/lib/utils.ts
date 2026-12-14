@@ -1,7 +1,43 @@
 import { clsx, type ClassValue } from "clsx";
 
+/**
+ * Groupes de classes Tailwind qui s'excluent : la DERNIÈRE l'emporte.
+ * Sans ça, `<Input className="w-16" />` gardait le `w-full` du composant (selon l'ordre du CSS),
+ * et les petits champs prenaient toute la largeur sur mobile.
+ */
+const GROUPS: [string, RegExp][] = [
+  ["w", /^w-/],
+  ["h", /^h-/],
+  ["min-w", /^min-w-/],
+  ["min-h", /^min-h-/],
+  ["max-w", /^max-w-/],
+  ["max-h", /^max-h-/],
+  ["text-size", /^text-(xs|sm|base|lg|xl|[2-9]xl|\[\d+(\.\d+)?(px|rem)\])$/],
+  ["rounded", /^rounded(-(none|sm|md|lg|xl|2xl|3xl|full|\[.+\]))?$/],
+];
+
+function merge(classes: string) {
+  const list = classes.split(/\s+/).filter(Boolean);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const c = list[i];
+    const idx = c.lastIndexOf(":");
+    const variant = idx >= 0 ? c.slice(0, idx + 1) : "";
+    const base = (idx >= 0 ? c.slice(idx + 1) : c).replace(/^!/, "");
+    const g = GROUPS.find(([, re]) => re.test(base));
+    if (g) {
+      const key = variant + g[0];
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    out.push(c);
+  }
+  return out.reverse().join(" ");
+}
+
 export function cn(...v: ClassValue[]) {
-  return clsx(v);
+  return merge(clsx(v));
 }
 
 /** Minuscule + sans accents : recherche tolérante ("Ngalula" ≈ "ngálula"). */

@@ -1,22 +1,25 @@
 import "server-only";
-import nodemailer, { type Transporter } from "nodemailer";
+import type { Transporter } from "nodemailer";
 
 let transporter: Transporter | null = null;
 
+const smtpEnabled = () => Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+
+/** E-mail configuré : SMTP (serveur Node) ou RESEND_API_KEY (Cloudflare Workers, où SMTP n'est pas disponible). */
 export function emailEnabled() {
-  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+  return Boolean(process.env.RESEND_API_KEY) || smtpEnabled();
 }
 
-function getTransport() {
-  if (!emailEnabled()) throw new Error("E-mail non configuré : renseignez SMTP_HOST, SMTP_USER, SMTP_PASS");
+async function getTransport() {
+  if (!smtpEnabled()) throw new Error("E-mail non configuré : renseignez SMTP_HOST, SMTP_USER, SMTP_PASS (ou RESEND_API_KEY)");
   if (!transporter) {
+    const nodemailer = (await import("nodemailer")).default;
     const port = Number(process.env.SMTP_PORT || 587);
     transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST,
       port,
       secure: port === 465,
       auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
-      // Connexions réutilisées : envoi groupé rapide (important sur Vercel, où le temps d'exécution est limité)
       pool: true,
       maxConnections: 5,
       maxMessages: 100,
@@ -30,7 +33,17 @@ function getTransport() {
 
 export async function sendMail(opts: { to: string; subject: string; html: string; text?: string }) {
   const from = process.env.SMTP_FROM || process.env.SMTP_USER!;
-  await getTransport().sendMail({ from, ...opts, text: opts.text ?? opts.html.replace(/<[^>]+>/g, " ") });
+  const text = opts.text ?? opts.html.replace(/<[^>]+>/g, " ");
+  if (process.env.RESEND_API_KEY) {
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: opts.to, subject: opts.subject, html: opts.html, text }),
+    });
+    if (!r.ok) throw new Error(`Envoi de l'e-mail impossible (${r.status}) : ${(await r.text()).slice(0, 200)}`);
+    return;
+  }
+  await (await getTransport()).sendMail({ from, ...opts, text });
 }
 
 const esc = (s: unknown) =>

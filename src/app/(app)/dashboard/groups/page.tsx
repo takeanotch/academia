@@ -157,27 +157,46 @@ function GroupsPage() {
   );
 }
 
-/** Groupes en libre choix : groupes vides ; chaque étudiant du cours choisit son groupe et son rôle. */
+/**
+ * Groupes au choix : même création que la répartition automatique (titre, consignes, noms par modèle
+ * ou liste libre, renommage dans l'aperçu, visibilité) mais les groupes sont créés vides :
+ * chaque étudiant du cours choisit son groupe et son rôle.
+ */
 function CreateSelfGroupsModal({ open, onClose, courses, defaultCourse }: { open: boolean; onClose: () => void; courses: Course[]; defaultCourse: string }) {
   const toast = useToast();
   const router = useRouter();
-  const [f, setF] = useState({ course_id: "", title: "", description: "", count: 5, pattern: "Groupe {n}", max: "" });
+  const [f, setF] = useState({ course_id: "", title: "", description: "", count: 5, name_pattern: "Groupe {n}", max: "", is_published: true });
+  /** Noms : modèle (balises, plages) ou liste libre. Chaque nom reste modifiable dans l'aperçu. */
+  const [nameMode, setNameMode] = useState<"pattern" | "list">("pattern");
+  const [nameList, setNameList] = useState("");
+  const [nameEdits, setNameEdits] = useState<Record<number, string>>({});
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (open) setF((x) => ({ ...x, course_id: x.course_id || defaultCourse || courses[0]?.id || "" }));
   }, [open, defaultCourse, courses]);
-  const names = useMemo(() => groupNames(f.pattern, Math.max(1, Math.min(200, f.count))), [f.pattern, f.count]);
+
+  const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
+  const listNames = nameMode === "list" ? parseNameList(nameList) : [];
+  // Liste libre : un groupe par nom de la liste ; modèle : le nombre choisi
+  const count = nameMode === "list" ? Math.min(200, listNames.length) : Math.max(1, Math.min(200, f.count));
+  const names = useMemo(() => {
+    const base = nameMode === "list" ? parseNameList(nameList) : groupNames(f.name_pattern, count);
+    return Array.from({ length: count }, (_, i) => (nameEdits[i] ?? base[i] ?? `Groupe ${i + 1}`).trim() || `Groupe ${i + 1}`);
+  }, [nameMode, nameList, f.name_pattern, count, nameEdits]);
   const course = courses.find((c) => c.id === f.course_id);
+  const max = f.max ? Number(f.max) : null;
 
   const submit = async () => {
     if (!f.course_id) return toast.warning("Choisissez un cours");
     if (!f.title.trim()) return toast.warning("Donnez un titre (ex. « TP réseaux »)");
+    if (!names.length) return toast.warning("Donnez au moins un nom de groupe");
+    if (new Set(names.map((n) => n.toLowerCase())).size !== names.length) return toast.warning("Deux groupes portent le même nom");
     setBusy(true);
     try {
       const r = await api<{ id: string; groups: number }>("/api/groups", {
-        body: { mode: "self", course_id: f.course_id, title: f.title, description: f.description || null, names, max_members: f.max ? Number(f.max) : null, is_published: true },
+        body: { mode: "self", course_id: f.course_id, title: f.title, description: f.description || null, names, max_members: max, is_published: f.is_published },
       });
-      toast.success(`${r.groups} groupe(s) créé(s)`, "Les étudiants du cours peuvent maintenant choisir leur groupe.");
+      toast.success(`${r.groups} groupe(s) créé(s)`, f.is_published ? "Les étudiants du cours peuvent maintenant choisir leur groupe." : "Publiez le groupement quand les étudiants pourront choisir.");
       invalidateAll();
       onClose();
       router.push(`/dashboard/groups/${r.id}`);
@@ -192,57 +211,142 @@ function CreateSelfGroupsModal({ open, onClose, courses, defaultCourse }: { open
     <Modal
       open={open}
       onClose={onClose}
+      size="xl"
       title="Groupes au choix"
-      description="Vous créez les groupes sans personne dedans. Chaque étudiant du cours choisit son groupe et son rôle : chef de groupe, secrétaire 1, secrétaire 2 ou membre simple."
+      description="Vous créez les groupes vides. Chaque étudiant du cours choisit son groupe et son rôle : chef de groupe, secrétaire 1, secrétaire 2 ou membre simple."
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
             Annuler
           </Button>
           <Button variant="primary" loading={busy} onClick={submit} icon={<Users2 className="h-4 w-4" />}>
-            Créer {names.length} groupe{names.length > 1 ? "s" : ""}
+            Créer {names.length ? `${names.length} groupe${names.length > 1 ? "s" : ""}` : "les groupes"}
           </Button>
         </>
       }
     >
-      <div className="space-y-4">
-        <Field label="Cours" required>
-          <Select value={f.course_id} onChange={(e) => setF({ ...f, course_id: e.target.value })} searchable>
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.code} — {c.name} ({c.students_count})
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Titre" required>
-          <Input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="ex. TP 2 — Réseaux locaux" maxLength={160} />
-        </Field>
-        <Field label="Consignes" hint="optionnel">
-          <Textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} className="min-h-[60px]" />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Nombre de groupes" required>
-            <Input type="number" min={1} max={200} value={f.count} onChange={(e) => setF({ ...f, count: Math.max(1, Math.min(200, Number(e.target.value) || 1)) })} />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+        {/* Réglages */}
+        <div className="space-y-4">
+          <Field label="Cours" required>
+            <Select value={f.course_id} onChange={(e) => set("course_id", e.target.value)} searchable>
+              {courses.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.code} — {c.name} ({c.students_count})
+                </option>
+              ))}
+            </Select>
           </Field>
-          <Field label="Membres max." hint="vide = sans limite">
-            <Input type="number" min={1} max={500} value={f.max} placeholder="Sans limite" onChange={(e) => setF({ ...f, max: e.target.value })} />
+          <Field label="Titre" required>
+            <Input value={f.title} onChange={(e) => set("title", e.target.value)} placeholder="ex. TP 2 — Réseaux locaux" maxLength={160} />
           </Field>
+          <Field label="Consignes" hint="optionnel">
+            <Textarea value={f.description} onChange={(e) => set("description", e.target.value)} placeholder="Sujet, date de remise, organisation…" className="min-h-[70px]" />
+          </Field>
+
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Nombre de groupes" required hint={nameMode === "list" ? "selon la liste" : undefined}>
+              <Input
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={200}
+                value={nameMode === "list" ? count : f.count}
+                disabled={nameMode === "list"}
+                onChange={(e) => (set("count", Math.max(1, Math.min(200, Number(e.target.value) || 1))), setNameEdits({}))}
+              />
+            </Field>
+            <Field label="Membres max. par groupe" hint="vide = sans limite">
+              <Input type="number" inputMode="numeric" min={1} max={500} value={f.max} placeholder="Sans limite" onChange={(e) => set("max", e.target.value)} />
+            </Field>
+          </div>
+
+          <Field label="Noms des groupes">
+            <div className="mb-2 inline-flex rounded-lg border border-line p-0.5 text-xs">
+              {(
+                [
+                  ["pattern", "Modèle"],
+                  ["list", "Liste libre"],
+                ] as const
+              ).map(([k, l]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => (setNameMode(k), setNameEdits({}))}
+                  className={cn("rounded-md px-3 py-1 font-medium transition", nameMode === k ? "bg-primary text-primary-fg" : "text-muted hover:text-fg")}
+                >
+                  {l}
+                </button>
+              ))}
+            </div>
+            {nameMode === "pattern" ? (
+              <>
+                <Input value={f.name_pattern} onChange={(e) => (set("name_pattern", e.target.value), setNameEdits({}))} maxLength={60} />
+                <p className="mt-1.5 text-[11px] leading-relaxed text-muted">
+                  {"{n}"} = 1, 2… · {"{A}"} = A, B… · {"{a}"} = a, b… · {"{nn}"} = 01, 02… · plages : {"{a-b}{1-4}{a-d}"} → a1a, a1b… b4d
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {NAME_PRESETS.map((p) => (
+                    <button
+                      key={p.pattern}
+                      type="button"
+                      onClick={() => (set("name_pattern", p.pattern), setNameEdits({}))}
+                      className={cn(
+                        "rounded-full border px-2.5 py-1 text-xs transition",
+                        f.name_pattern === p.pattern ? "border-brand-500 bg-accent-soft text-accent" : "border-line text-muted hover:bg-hover hover:text-fg"
+                      )}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <>
+                <Textarea
+                  value={nameList}
+                  onChange={(e) => (setNameList(e.target.value), setNameEdits({}))}
+                  placeholder="a1a, a2a, a1b, a1c, a3a, a3d, b1a, b4a, b4c, b4d"
+                  className="min-h-[70px] font-mono text-[13px]"
+                />
+                <p className="mt-1.5 text-[11px] text-muted">Séparez par des virgules ou des retours à la ligne · {listNames.length} nom(s) = {count} groupe(s)</p>
+              </>
+            )}
+            <p className="mt-1 text-[11px] text-muted">Vous pouvez aussi renommer chaque groupe directement dans l&apos;aperçu.</p>
+          </Field>
+
+          <Switch checked={f.is_published} onChange={(v) => set("is_published", v)} label="Visible par les étudiants" description="Ils sont prévenus et peuvent choisir leur groupe tout de suite." />
         </div>
-        <Field label="Noms des groupes">
-          <Select value={f.pattern} onChange={(e) => setF({ ...f, pattern: e.target.value })}>
-            {NAME_PRESETS.map((p) => (
-              <option key={p.pattern} value={p.pattern}>
-                {p.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <p className="text-xs text-muted">
-          {names.slice(0, 8).join(", ")}
-          {names.length > 8 ? "…" : ""}
-          {course ? ` · ${course.students_count} étudiant(s) inscrit(s) au cours` : ""}
-        </p>
+
+        {/* Aperçu */}
+        <div className="min-w-0">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <h4 className="text-sm font-semibold">Aperçu</h4>
+            <span className="text-xs text-muted">
+              {names.length} groupe(s){max ? ` · ${max} membres max. chacun` : ""}
+              {course ? ` · ${course.students_count} étudiant(s) inscrit(s)` : ""}
+            </span>
+          </div>
+          <div className="scrollbar-thin max-h-[52vh] space-y-2 overflow-y-auto rounded-xl border border-line bg-subtle p-2 lg:max-h-[560px]">
+            {!names.length ? (
+              <p className="px-3 py-12 text-center text-sm text-muted">Ajoutez des noms à la liste.</p>
+            ) : (
+              names.map((n, i) => (
+                <div key={i} className="flex items-center gap-2 rounded-lg border border-line bg-surface px-2 py-1.5">
+                  <input
+                    value={n}
+                    onChange={(e) => setNameEdits({ ...nameEdits, [i]: e.target.value })}
+                    maxLength={120}
+                    title="Cliquez pour renommer"
+                    className="min-w-0 flex-1 rounded-md bg-transparent px-1.5 py-1 text-sm font-semibold outline-none hover:bg-hover focus:bg-subtle focus:ring-2 focus:ring-brand-500/30"
+                  />
+                  <span className="shrink-0 pr-1 text-xs text-muted tabular">0{max ? ` / ${max}` : ""} pers.</span>
+                </div>
+              ))
+            )}
+          </div>
+          <p className="mt-2 text-xs text-muted">Les groupes sont vides : les étudiants s&apos;y inscrivent eux-mêmes.</p>
+        </div>
       </div>
     </Modal>
   );

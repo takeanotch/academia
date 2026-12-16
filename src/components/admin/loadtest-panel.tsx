@@ -24,9 +24,9 @@ interface LoadState {
 }
 
 const SCENARIOS = {
-  rapide: { label: "Rapide (≈ 1,5 min)", ramp: 15, duration: 45, sync: 15, spread: 10, hint: "Pour vérifier que tout fonctionne" },
-  realiste: { label: "Réaliste (≈ 4 min)", ramp: 30, duration: 180, sync: 60, spread: 20, hint: "Arrivées étalées, dépôts étalés de 20 s" },
-  pire: { label: "Pire cas", ramp: 5, duration: 60, sync: 15, spread: 0, hint: "Tous arrivent puis déposent en même temps" },
+  rapide: { label: "Rapide (≈ 1,5 min)", ramp: 15, duration: 45, spread: 10, hint: "Pour vérifier que tout fonctionne" },
+  realiste: { label: "Réaliste (≈ 4 min)", ramp: 30, duration: 180, spread: 20, hint: "Arrivées étalées, dépôts étalés de 20 s" },
+  pire: { label: "Pire cas", ramp: 5, duration: 60, spread: 0, hint: "Tous arrivent puis déposent en même temps" },
 } as const;
 
 export function LoadTestPanel() {
@@ -61,7 +61,7 @@ export function LoadTestPanel() {
   const start = async () => {
     const s = SCENARIOS[sc];
     try {
-      await api("/api/admin/loadtest", { method: "POST", body: { students: n, ramp: s.ramp, duration: s.duration, sync: s.sync, spread: s.spread } });
+      await api("/api/admin/loadtest", { method: "POST", body: { students: n, ramp: s.ramp, duration: s.duration, spread: s.spread } });
       toast.success("Test de charge lancé", "Regardez les graphiques ci-dessus.");
       void load();
     } catch (e) {

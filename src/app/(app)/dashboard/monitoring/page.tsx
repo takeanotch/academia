@@ -32,7 +32,7 @@ interface Metrics {
   errors: { at: number; route: string; status: number; ms: number; detail?: string }[];
   slow: { at: number; route: string; status: number; ms: number }[];
   db: { ping_ms: number | null; connections: { total: number; active: number } | null };
-  attempts: { in_progress: number; synced_recently: number; silent: number; submitted_1m: number; submitted_5m: number; late: number; with_copy: number } | null;
+  attempts: { in_progress: number; submitted_1m: number; submitted_5m: number; late: number; with_copy: number } | null;
 }
 
 const hhmmss = (t: number) => new Date(t).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
@@ -117,10 +117,8 @@ export default function MonitoringPage() {
 
       <Card className="mb-4">
         <CardHeader title="Tests en cours" description="Tentatives des 12 dernières heures" />
-        <div className="grid grid-cols-2 gap-3 p-4 pt-0 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="grid grid-cols-2 gap-3 p-4 pt-0 sm:grid-cols-3 lg:grid-cols-4">
           <Stat icon={<Users className="h-4 w-4" />} label="En cours" value={at?.in_progress ?? "—"} />
-          <Stat label="Copie de secours < 5 min" value={at?.synced_recently ?? "—"} tone="green" />
-          <Stat label="Sans nouvelles > 6 min" value={at?.silent ?? "—"} tone={at && at.silent > 0 ? "amber" : undefined} hint="Hors ligne ou connexion très faible" />
           <Stat label="Déposés (1 min)" value={at?.submitted_1m ?? "—"} />
           <Stat label="Déposés (5 min)" value={at?.submitted_5m ?? "—"} />
           <Stat label="Copies en retard" value={at?.late ?? "—"} tone={at && at.late > 0 ? "amber" : undefined} />

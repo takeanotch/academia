@@ -44,10 +44,19 @@ export function resultsVisible(a: { show_results: string; exam_status: string; s
   return false;
 }
 
-/** Mélange déterministe (même ordre à chaque rechargement pour une tentative donnée). */
+/**
+ * Mélange déterministe (même ordre à chaque rechargement pour une tentative donnée).
+ * La graine contient l'identifiant aléatoire de la tentative : chaque étudiant a son propre ordre.
+ */
 export function seededShuffle<T>(arr: T[], seed: string): T[] {
   let h = 2166136261;
   for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619);
+  // Brassage final (murmur3) : deux graines voisines donnent des ordres sans rapport
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
   const rnd = () => {
     h += 0x6d2b79f5;
     let t = h;
@@ -67,7 +76,7 @@ export function seededShuffle<T>(arr: T[], seed: string): T[] {
 
 export const VIOLATION_TYPES = new Set(["copy", "cut", "paste", "context_menu", "tab_switch", "blur", "resize", "fullscreen_exit", "shortcut", "camera_denied", "camera_lost", "devtools", "print"]);
 /** Signalements de la surveillance IA : enregistrés et montrés à l'enseignant, mais pas comptés comme infractions (pas de dépôt automatique sur un faux positif). */
-export const AI_EVENT_TYPES = new Set(["ai_no_face", "ai_multi_face", "ai_look_away", "ai_phone", "ai_book", "ai_evidence", "ai_unavailable"]);
+export const AI_EVENT_TYPES = new Set(["ai_no_face", "ai_multi_face", "ai_look_away", "ai_phone", "ai_book", "ai_evidence", "ai_unavailable", "ai_voice"]);
 export const EVENT_TYPES = new Set([...VIOLATION_TYPES, ...AI_EVENT_TYPES, "snapshot", "fullscreen_enter", "start", "resume", "camera_on", "focus"]);
 
 export type AnswerIn = { question_id: string; answer: unknown };

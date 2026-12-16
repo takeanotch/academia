@@ -26,6 +26,8 @@ export type AttemptQuestion = {
 };
 
 export type AttemptPayload = {
+  /** Après le dépôt (étudiant) : tentatives de triche enregistrées, sans les réponses */
+  incidents?: { type: string; detail: Record<string, unknown> | null; created_at: string }[];
   id: string;
   exam_id: string;
   title: string;
@@ -38,7 +40,6 @@ export type AttemptPayload = {
   submit_reason: string | null;
   late_seconds?: number | null;
   awaiting_copy?: boolean;
-  last_sync_at?: string | null;
   violations: number;
   server_now: string;
   questions: AttemptQuestion[];
@@ -77,20 +78,23 @@ export function AnswerView({ q }: { q: AttemptQuestion }) {
       <ul className="space-y-1">
         {q.options.map((o) => {
           const picked = chosen.has(o.id);
-          const good = correct?.includes(o.id);
+          // Bonne réponse connue : vert / rouge ; sinon, au moins le verdict de la question sur le choix de l'étudiant
+          const good = correct ? correct.includes(o.id) : picked && q.is_correct != null ? q.is_correct : undefined;
+          const judged = correct != null || (picked && q.is_correct != null);
           return (
             <li
               key={o.id}
               className={cn(
                 "flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm",
-                picked && good && "bg-success-50 text-success-800 dark:bg-success-500/10 dark:text-success-300",
-                picked && correct && !good && "bg-red-50 text-red-800 dark:bg-red-500/10 dark:text-red-300",
-                picked && !correct && "bg-accent-soft text-fg",
-                !picked && "text-muted"
+                picked && judged && good && "bg-success-50 font-medium text-success-800 dark:bg-success-500/10 dark:text-success-300",
+                picked && judged && !good && "bg-red-50 font-medium text-red-800 line-through decoration-red-400/60 dark:bg-red-500/10 dark:text-red-300",
+                picked && !judged && "bg-accent-soft text-fg",
+                !picked && good && "bg-success-50/70 text-success-800 ring-1 ring-inset ring-success-300 dark:bg-success-500/5 dark:text-success-300 dark:ring-success-500/30",
+                !picked && !good && "text-muted"
               )}
             >
               {picked ? (
-                correct ? (
+                judged ? (
                   good ? <CheckCircle2 className="h-4 w-4 shrink-0 text-success-600 dark:text-success-400" /> : <XCircle className="h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
                 ) : (
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-accent" />
@@ -106,7 +110,7 @@ export function AnswerView({ q }: { q: AttemptQuestion }) {
                 {o.label && <span className="break-words">{o.label}</span>}
               </span>
               {!picked && good && <span className="text-xs font-medium text-success-600 dark:text-success-400">bonne réponse</span>}
-              {picked && <span className="text-xs opacity-70">choisie</span>}
+              {picked && <span className="shrink-0 text-xs no-underline opacity-80">votre réponse</span>}
             </li>
           );
         })}
@@ -122,7 +126,15 @@ export function AnswerView({ q }: { q: AttemptQuestion }) {
   const text = q.answer == null || q.answer === "" ? null : String(q.answer);
   return (
     <div className="space-y-2">
-      <div className={cn("whitespace-pre-wrap rounded-lg border border-line bg-subtle px-3 py-2 text-sm", !text && "italic text-faint")}>{text ?? "Sans réponse"}</div>
+      <div
+        className={cn(
+          "whitespace-pre-wrap rounded-lg border px-3 py-2 text-sm",
+          q.is_correct === true ? "border-success-300 bg-success-50 text-success-800 dark:border-success-500/30 dark:bg-success-500/10 dark:text-success-300" : q.is_correct === false ? "border-red-300 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300" : "border-line bg-subtle",
+          !text && "italic text-faint"
+        )}
+      >
+        {text ?? "Sans réponse"}
+      </div>
       {q.type === "short_text" && correct && correct.length > 0 && <p className="text-xs text-success-600">Réponses acceptées : {correct.join(" · ")}</p>}
       {q.type === "number" && q.correct != null && typeof q.correct === "object" && (
         <p className="text-xs text-success-600">

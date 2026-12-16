@@ -1,6 +1,6 @@
 "use client";
 
-import { Camera, ClipboardPaste, Copy, Keyboard, Maximize, Monitor, MousePointerClick, ScanEye, ScanFace } from "lucide-react";
+import { Camera, ClipboardPaste, Copy, Keyboard, Maximize, Mic, Monitor, MousePointerClick, ScanEye, ScanFace } from "lucide-react";
 import { Input, Switch } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
 import type { ExamFlow } from "@/lib/exam-flow";
@@ -14,8 +14,8 @@ export type AntiCheat = {
   detect_resize?: boolean;
   require_fullscreen?: boolean;
   camera?: boolean;
-  camera_interval_sec?: number;
   ai_proctoring?: boolean;
+  detect_voice?: boolean;
   max_violations?: number;
 } & ExamFlow;
 
@@ -27,12 +27,18 @@ export const AC_OPTIONS: { key: keyof AntiCheat; label: string; desc: string; ic
   { key: "detect_tab_switch", label: "Détecter les changements d'onglet", desc: "Chaque sortie de la page compte comme une infraction", icon: <ScanEye /> },
   { key: "detect_resize", label: "Détecter le redimensionnement", desc: "Signale la réduction de la fenêtre / écran partagé", icon: <Monitor /> },
   { key: "require_fullscreen", label: "Plein écran obligatoire", desc: "Le test se bloque tant que le plein écran n'est pas réactivé", icon: <Maximize /> },
-  { key: "camera", label: "Surveillance caméra", desc: "Captures périodiques de la webcam, visibles par l'enseignant", icon: <Camera /> },
+  { key: "camera", label: "Surveillance caméra", desc: "Webcam allumée pendant le test (aucune photo envoyée sans la surveillance IA)", icon: <Camera /> },
   {
     key: "ai_proctoring",
     label: "Surveillance IA",
     desc: "Analyse la caméra sur l'appareil : absence ou plusieurs visages, regard détourné, téléphone, livre (photo-preuve à chaque alerte)",
     icon: <ScanFace />,
+  },
+  {
+    key: "detect_voice",
+    label: "Détection de parole (micro)",
+    desc: "Signale l'étudiant qui parle trop (questions, dictée). Seul le niveau sonore est analysé sur l'appareil : aucun son n'est enregistré",
+    icon: <Mic />,
   },
 ];
 
@@ -58,7 +64,7 @@ export const AC_PRESETS: { id: string; label: string; desc: string; value: AntiC
       require_fullscreen: true,
       camera: true,
       ai_proctoring: true,
-      camera_interval_sec: 60,
+      detect_voice: true,
       max_violations: 5,
     },
   },
@@ -75,7 +81,7 @@ function toggle(value: AntiCheat, key: keyof AntiCheat, on: boolean): AntiCheat 
 /** Règles anti-triche seules (sans le déroulement : affichage, minuteur), chaque interrupteur explicite
  *  pour qu'un préréglage puisse aussi désactiver une règle déjà enregistrée. */
 export const antiCheatOnly = (ac: AntiCheat): AntiCheat => {
-  const out: AntiCheat = { camera_interval_sec: ac.camera_interval_sec ?? 60, max_violations: ac.max_violations ?? 0 };
+  const out: AntiCheat = { max_violations: ac.max_violations ?? 0 };
   AC_OPTIONS.forEach((o) => ((out as Record<string, unknown>)[o.key] = Boolean(ac[o.key])));
   return out;
 };
@@ -95,7 +101,7 @@ export function AntiCheatPanel({ value, onChange, compact }: { value: AntiCheat;
               <button
                 key={p.id}
                 type="button"
-                onClick={() => onChange({ camera_interval_sec: 60, ...p.value })}
+                onClick={() => onChange({ ...p.value })}
                 className={cn("rounded-lg border px-3 py-2 text-left transition", on ? "border-brand-500 bg-accent-soft" : "border-line hover:bg-hover")}
               >
                 <div className="text-sm font-medium">{p.label}</div>
@@ -118,21 +124,6 @@ export function AntiCheatPanel({ value, onChange, compact }: { value: AntiCheat;
         ))}
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <div className={cn("flex items-center gap-3 rounded-xl border border-line px-4 py-3 text-sm", !value.camera && "opacity-50")}>
-          <span className="flex-1">
-            Capture caméra toutes les
-          </span>
-          <Input
-            type="number"
-            min={10}
-            max={600}
-            disabled={!value.camera}
-            value={value.camera_interval_sec ?? 60}
-            onChange={(e) => onChange({ ...value, camera_interval_sec: Number(e.target.value) })}
-            className="h-8 w-20"
-          />
-          <span className="text-muted">s</span>
-        </div>
         <div className="flex items-center gap-3 rounded-xl border border-line px-4 py-3 text-sm">
           <span className="flex-1">
             Dépôt automatique après

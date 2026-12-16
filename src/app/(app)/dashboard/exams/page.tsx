@@ -28,7 +28,7 @@ function ExamsPage() {
   const { data: courses } = useCourses();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ course_id: courseFilter || "", title: "", duration: "" });
-  const [ac, setAc] = useState<AntiCheat>({ max_violations: 0, camera_interval_sec: 60 });
+  const [ac, setAc] = useState<AntiCheat>({ max_violations: 0 });
   const [step, setStep] = useState<"general" | "anticheat">("general");
   const [busy, setBusy] = useState(false);
 

@@ -39,6 +39,7 @@ const EVENT_LABEL: Record<string, string> = {
   ai_book: "IA · Livre / document",
   ai_evidence: "Photo-preuve IA",
   ai_unavailable: "IA indisponible sur l'appareil",
+  ai_voice: "IA · Parole détectée (micro)",
   start: "Début",
   resume: "Reprise",
   focus: "Retour sur la page",
@@ -166,10 +167,10 @@ export default function AttemptReview({ params }: { params: Promise<{ id: string
         <div className="min-w-0">
           {a.status === "in_progress" && (
             <div className="mb-4 flex items-center gap-2 rounded-xl bg-accent-soft px-4 py-2.5 text-sm text-accent">
-              <Clock className="h-4 w-4" /> Copie en cours de rédaction — elle se met à jour en direct.
+              <Clock className="h-4 w-4" /> Test en cours : les réponses restent sur l'appareil de l'étudiant et arriveront au dépôt de la copie.
             </div>
           )}
-          <div className="card divide-y divide-line overflow-hidden">
+          <div className="divide-y divide-line border-y border-line">
             {a.questions.map((q, i) => (
               <QuestionRow
                 key={q.id}
@@ -186,7 +187,7 @@ export default function AttemptReview({ params }: { params: Promise<{ id: string
 
         {/* Panneau latéral collant */}
         <aside className="no-scrollbar space-y-4 xl:sticky xl:top-0 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto">
-          <div className="card p-5">
+          <div className="border-b border-line pb-5">
             <div className="flex items-end justify-between">
               <div>
                 <div className="text-xs text-muted">Note</div>
@@ -261,7 +262,7 @@ export default function AttemptReview({ params }: { params: Promise<{ id: string
             </dl>
           </div>
 
-          <div className="card p-4">
+          <div className="border-b border-line pb-5">
             <Tabs
               variant="segmented"
               value={side}

@@ -64,15 +64,19 @@ async function createModels(): Promise<ProctorModels> {
         runningMode: "VIDEO",
         numFaces: 4,
         outputFaceBlendshapes: true,
+        // Un peu plus strict que par défaut : un visage caché (téléphone devant, main…) est vite perdu
+        // au lieu d'être « suivi » sur l'objet qui le cache.
         minFaceDetectionConfidence: 0.5,
-        minFacePresenceConfidence: 0.5,
-        minTrackingConfidence: 0.5,
+        minFacePresenceConfidence: 0.6,
+        minTrackingConfidence: 0.6,
       });
       const object = await mp.ObjectDetector.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: objPath, delegate },
         runningMode: "VIDEO",
-        scoreThreshold: 0.45,
-        maxResults: 8,
+        // Seuil bas ici, filtré ensuite par objet (OBJECT_MIN_SCORE) : un téléphone tenu
+        // au-dessus de l'écran est petit dans l'image et souvent vu de biais.
+        scoreThreshold: 0.25,
+        maxResults: 10,
         categoryAllowlist: ["cell phone", "book", "person", "laptop"],
       });
       return { face, object, delegate };
@@ -100,7 +104,38 @@ export type FaceInfo = {
 
 export type ObjInfo = { label: string; score: number; box: Box };
 
-export type FrameResult = { faces: FaceInfo[]; objects: ObjInfo[] | null; ms: number };
+/** covered : image presque noire ou uniforme (caméra couverte par une main, un téléphone, un cache…) */
+export type FrameResult = { faces: FaceInfo[]; objects: ObjInfo[] | null; ms: number; covered?: boolean };
+
+/* ───────── Caméra couverte : luminosité et contraste d'une miniature 32×24 ───────── */
+let probe: CanvasRenderingContext2D | null = null;
+export function isCovered(video: HTMLVideoElement): boolean {
+  try {
+    if (!probe) {
+      const c = document.createElement("canvas");
+      c.width = 32;
+      c.height = 24;
+      probe = c.getContext("2d", { willReadFrequently: true });
+    }
+    if (!probe) return false;
+    probe.drawImage(video, 0, 0, 32, 24);
+    const d = probe.getImageData(0, 0, 32, 24).data;
+    let sum = 0;
+    let sq = 0;
+    const n = d.length / 4;
+    for (let i = 0; i < d.length; i += 4) {
+      const y = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+      sum += y;
+      sq += y * y;
+    }
+    const mean = sum / n;
+    const sd = Math.sqrt(Math.max(0, sq / n - mean * mean));
+    // Très sombre, ou image presque unie (objet collé contre l'objectif)
+    return mean < 28 || sd < 9;
+  } catch {
+    return false;
+  }
+}
 
 /** Points clés utilisés pour l'orientation de la tête. */
 export const KEY_POINTS = { nose: 1, cheekR: 234, cheekL: 454, forehead: 10, chin: 152 };
@@ -156,7 +191,8 @@ export function analyzeFrame(m: ProctorModels, video: HTMLVideoElement, withObje
       };
     });
   }
-  return { faces, objects, ms: performance.now() - t0 };
+  const covered = faces.length === 0 && isCovered(video);
+  return { faces, objects, ms: performance.now() - t0, covered };
 }
 
 /* ───────── Règles de triche ───────── */
@@ -176,8 +212,21 @@ export const FLAG_LABEL: Record<FlagType, string> = {
 /** Poids pour le score de suspicion (démo + page enseignant). */
 export const FLAG_WEIGHT: Record<FlagType, number> = { ai_no_face: 2, ai_multi_face: 3, ai_look_away: 1, ai_phone: 3, ai_book: 2 };
 
-/** Durée pendant laquelle la situation doit persister avant d'être signalée (évite les faux positifs). */
-export const FLAG_HOLD_MS: Record<FlagType, number> = { ai_no_face: 5000, ai_multi_face: 2000, ai_look_away: 4000, ai_phone: 1500, ai_book: 2500 };
+/**
+ * Temps cumulé pendant lequel la situation doit être vue avant d'être signalée (évite les faux positifs).
+ * C'est un cumul, pas une durée d'affilée : si le visage réapparaît une fraction de seconde
+ * (téléphone qui bouge devant la caméra), le compteur baisse doucement au lieu de repartir à zéro.
+ */
+export const FLAG_HOLD_MS: Record<FlagType, number> = { ai_no_face: 3000, ai_multi_face: 2000, ai_look_away: 4000, ai_phone: 1000, ai_book: 2000 };
+
+/** Caméra couverte (image noire ou unie, aucun visage) : signalée beaucoup plus vite. */
+export const COVERED_HOLD_MS = 1000;
+
+/** Confiance minimale par objet détecté. */
+export const OBJECT_MIN_SCORE: Record<string, number> = { "cell phone": 0.3, book: 0.4, person: 0.5, laptop: 0.5 };
+
+/** Un « visage » minuscule (bord de l'image, reflet) ne compte pas comme l'étudiant. */
+const MIN_FACE_WIDTH = 0.07;
 
 export type Calibration = { yaw: number; pitch: number };
 export const DEFAULT_CALIBRATION: Calibration = { yaw: 0.5, pitch: 0.5 };
@@ -208,39 +257,75 @@ export function isLookingAway(f: FaceInfo, cal: Calibration) {
  * une situation doit durer FLAG_HOLD_MS, puis un même type n'est re-signalé qu'après `cooldownMs`.
  */
 export class ProctorRules {
-  private since: Partial<Record<FlagType, number>> = {};
+  /** Temps cumulé (ms) pendant lequel chaque situation a été vue, qui redescend quand elle cesse. */
+  private acc: Partial<Record<FlagType, number>> = {};
+  private seenAt: Partial<Record<FlagType, number>> = {};
+  private prev = 0;
   private last: Partial<Record<FlagType, number>> = {};
   private objects: ObjInfo[] = [];
 
+  /** Calibrage automatique : position « de face » mesurée sur les premières images (téléphone tenu plus bas, webcam décalée…). */
+  private samples: Calibration[] = [];
+
   constructor(
     public calibration: Calibration = { ...DEFAULT_CALIBRATION },
-    public cooldownMs = 30_000
+    public cooldownMs = 30_000,
+    private autoCalibrate = false
   ) {}
 
-  reset() {
-    this.since = {};
-    this.last = {};
-    this.objects = [];
+  private calibrate(f: FaceInfo) {
+    if (!this.autoCalibrate || this.samples.length >= 15) return;
+    this.samples.push({ yaw: f.yaw, pitch: f.pitch });
+    if (this.samples.length < 15) return;
+    const med = (xs: number[]) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+    const yaw = med(this.samples.map((x) => x.yaw));
+    const pitch = med(this.samples.map((x) => x.pitch));
+    // Seulement si la position mesurée reste plausible (sinon on garde « de face » par défaut)
+    if (Math.abs(yaw - 0.5) < 0.18 && Math.abs(pitch - 0.5) < 0.18) this.calibration = { yaw, pitch };
   }
 
-  update(frame: FrameResult, now = Date.now()): { states: RuleState[]; flags: Flag[] } {
-    if (frame.objects) this.objects = frame.objects;
-    const faces = frame.faces;
+  /** Pendant le calibrage, le regard détourné n'est pas évalué. */
+  get calibrating() {
+    return this.autoCalibrate && this.samples.length < 15;
+  }
+
+  reset() {
+    this.acc = {};
+    this.seenAt = {};
+    this.prev = 0;
+    this.last = {};
+    this.objects = [];
+    this.samples = [];
+  }
+
+  /**
+   * @param typing l'étudiant est en train d'écrire une réponse : regarder son clavier (tête vers le bas)
+   *               n'est alors pas un regard détourné.
+   */
+  update(frame: FrameResult, now = Date.now(), typing = false): { states: RuleState[]; flags: Flag[] } {
+    if (frame.objects) this.objects = frame.objects.filter((o) => o.score >= (OBJECT_MIN_SCORE[o.label] ?? 0.5));
+    // Temps écoulé depuis la dernière image (borné : une pause de l'onglet ne compte pas comme du temps vu)
+    const dt = this.prev ? Math.min(1000, Math.max(0, now - this.prev)) : 0;
+    this.prev = now;
+    const faces = frame.faces.filter((f) => f.box.w >= MIN_FACE_WIDTH);
+    // Pour « plusieurs personnes », un visage plus petit compte aussi (quelqu'un derrière, plus loin)
+    const allFaces = frame.faces.filter((f) => f.box.w >= MIN_FACE_WIDTH / 2);
     const persons = this.objects.filter((o) => o.label === "person").length;
-    const phone = this.objects.find((o) => o.label === "cell phone");
-    const book = this.objects.find((o) => o.label === "book");
+    const phone = this.objects.filter((o) => o.label === "cell phone").sort((a, b) => b.score - a.score)[0];
+    const book = this.objects.filter((o) => o.label === "book").sort((a, b) => b.score - a.score)[0];
     const single = faces.length === 1 ? faces[0] : null;
+    if (single) this.calibrate(single);
 
     const active: Record<FlagType, boolean> = {
       ai_no_face: faces.length === 0,
-      ai_multi_face: faces.length > 1 || persons > 1,
-      ai_look_away: !!single && isLookingAway(single, this.calibration),
+      ai_multi_face: allFaces.length > 1 || persons > 1,
+      ai_look_away: !!single && !this.calibrating && isLookingAway(single, this.calibration) && !(typing && headDirection(single, this.calibration) === "bas"),
       ai_phone: !!phone,
       ai_book: !!book,
     };
     const detail: Record<FlagType, Record<string, unknown>> = {
-      ai_no_face: {},
-      ai_multi_face: { visages: faces.length, personnes: persons },
+      ai_no_face: frame.covered ? { camera_couverte: true } : {},
+      ai_multi_face: { visages: allFaces.length, personnes: persons },
       ai_look_away: single ? { direction: headDirection(single, this.calibration), yaw: +single.yaw.toFixed(2), pitch: +single.pitch.toFixed(2), yeux: +single.gaze.toFixed(2) } : {},
       ai_phone: phone ? { confiance: +phone.score.toFixed(2) } : {},
       ai_book: book ? { confiance: +book.score.toFixed(2) } : {},
@@ -249,17 +334,24 @@ export class ProctorRules {
     const states: RuleState[] = [];
     const flags: Flag[] = [];
     for (const type of FLAG_TYPES) {
-      if (!active[type]) {
-        delete this.since[type];
-        states.push({ type, active: false, progress: 0 });
-        continue;
+      const hold = type === "ai_no_face" && frame.covered ? COVERED_HOLD_MS : FLAG_HOLD_MS[type];
+      let acc = this.acc[type] ?? 0;
+      if (active[type]) {
+        acc = Math.min(hold * 1.5, acc + dt);
+        this.seenAt[type] ??= now;
+      } else {
+        // Redescend deux fois moins vite qu'il ne monte : un bref retour du visage n'efface pas tout
+        acc = Math.max(0, acc - dt / 2);
+        if (acc === 0) delete this.seenAt[type];
       }
-      this.since[type] ??= now;
-      const held = now - this.since[type]!;
-      states.push({ type, active: true, progress: Math.min(1, held / FLAG_HOLD_MS[type]) });
-      if (held >= FLAG_HOLD_MS[type] && now - (this.last[type] ?? 0) > this.cooldownMs) {
+      this.acc[type] = acc;
+      states.push({ type, active: active[type], progress: Math.min(1, acc / hold) });
+      if (active[type] && acc >= hold && now - (this.last[type] ?? 0) > this.cooldownMs) {
         this.last[type] = now;
-        flags.push({ type, detail: { ...detail[type], duree_s: Math.round(held / 100) / 10 }, at: now });
+        this.acc[type] = 0;
+        const since = this.seenAt[type] ?? now;
+        delete this.seenAt[type];
+        flags.push({ type, detail: { ...detail[type], duree_s: Math.round((now - since) / 100) / 10 }, at: now });
       }
     }
     return { states, flags };

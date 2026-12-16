@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { route, forbidden, notFound, canManageCourse } from "@/lib/api";
 import { sql } from "@/lib/db";
 import { signedUrl } from "@/lib/storage";
+import { groupAccess } from "@/lib/groups";
 
 /** Téléchargement sécurisé : vérification des droits puis redirection vers une URL signée (2 min). */
 export const GET = route(async (req, { params, user }) => {
@@ -13,6 +14,8 @@ export const GET = route(async (req, { params, user }) => {
   let ok = user.role === "admin" || d.owner_id === user.id || d.visibility === "public";
   if (!ok && course && (await canManageCourse(user, course))) ok = true;
   if (!ok && d.visibility === "staff" && user.role === "teacher") ok = true;
+  // Document d'un groupe de travail : membres du groupe et enseignants du cours
+  if (!ok && d.group_id) ok = await groupAccess(user, d.group_id).then((g) => !!g.role || g.manager).catch(() => false);
   if (!ok && user.role === "student" && course && d.visibility !== "private" && d.visibility !== "staff") {
     const en = await sql`select 1 from enrollments where course_id = ${course} and student_id = ${user.id}`;
     ok = en.length > 0 && (!d.exam_id || d.exam_status !== "draft");

@@ -20,7 +20,8 @@ export const GET = route(async (req, { user }) => {
     left join courses c on c.id = d.course_id
     left join exams x on x.id = d.exam_id
     left join users o on o.id = d.owner_id`;
-  const extra = sql`${courseId ? sql`and d.course_id = ${courseId}` : sql``} ${examId ? sql`and d.exam_id = ${examId}` : sql``}`;
+  // Les documents des groupes de travail restent dans leur groupe
+  const extra = sql`and d.group_id is null ${courseId ? sql`and d.course_id = ${courseId}` : sql``} ${examId ? sql`and d.exam_id = ${examId}` : sql``}`;
 
   if (mine) return sql`${base} where d.owner_id = ${user.id} ${extra} order by d.created_at desc`;
   if (user.role === "admin") return sql`${base} where true ${extra} order by d.created_at desc`;

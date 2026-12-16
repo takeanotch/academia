@@ -159,9 +159,9 @@ export function QuestionEditor({
     (q.type === "number" && (q.correct as { value: number | null })?.value == null);
 
   return (
-    <div className={cn("card overflow-hidden", incomplete && "border-amber-300 dark:border-amber-500/40")}>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-subtle/60 px-3 py-2.5 sm:px-4">
-        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-primary text-xs font-bold text-primary-fg">{index + 1}</span>
+    <div className="border-b border-line pb-7">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2">
+        <span className={cn("shrink-0 text-lg font-semibold tabular", incomplete ? "text-amber-600 dark:text-amber-400" : "text-accent")}>{index + 1}.</span>
         <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium text-muted">
           <span className="shrink-0">{meta.icon}</span>
           <span className="truncate">{meta.label.replace(/ \(correction manuelle\)$/, "")}</span>
@@ -189,7 +189,7 @@ export function QuestionEditor({
           </IconBtn>
         </div>
       </div>
-      <div className="space-y-4 p-3 sm:p-4">
+      <div className="space-y-4 pt-2">
         <Textarea value={q.prompt} onChange={(e) => set({ prompt: e.target.value })} placeholder="Énoncé de la question…" className="min-h-[70px] text-[15px]" />
 
         <div className="flex min-w-0 flex-wrap items-center gap-3">

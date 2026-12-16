@@ -6,9 +6,10 @@ import {
   ArrowLeft,
   CalendarClock,
   CalendarPlus,
-  Check,
-  ClipboardCheck,
+  ArrowRightLeft,
   Clock,
+  Download,
+  FileUp,
   Mail,
   MapPin,
   Megaphone,
@@ -20,6 +21,7 @@ import {
   X,
   XCircle,
 } from "lucide-react";
+import { OpenGroupList, type OpenGrouping } from "@/components/groups/join";
 import { Card, CardHeader, AccentBar } from "@/components/ui/layout";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
@@ -44,9 +46,8 @@ type Meeting = {
   note: string | null;
   status: "planned" | "done" | "cancelled";
   author_name: string | null;
-  my_rsvp: "yes" | "no" | "maybe" | null;
-  attendance: { student_id: string; rsvp: "yes" | "no" | "maybe" | null; present: boolean | null }[];
 };
+type Doc = { id: string; title: string; file_name: string; size_bytes: number | null; created_at: string; owner_id: string | null; owner_name: string | null };
 type Space = {
   group: {
     id: string;
@@ -57,17 +58,20 @@ type Space = {
     course_name: string;
     course_color: string;
     leader_id: string | null;
-    deputy_id: string | null;
     secretary_id: string | null;
+    secretary2_id: string | null;
+    mode: "auto" | "self";
+    max_members: number | null;
   };
-  me: { id: string; role: GroupRole | "member" | null; manager: boolean; can_post: boolean; can_meet: boolean; can_call: boolean };
+  me: { id: string; role: GroupRole | "member" | null; manager: boolean; can_post: boolean; can_meet: boolean; can_change_group: boolean };
+  documents: Doc[];
   members: Member[];
   messages: { id: string; body: string; created_at: string; author_id: string | null; author_name: string | null; author_badge: GroupRole | "teacher" | null; author_avatar: string | null }[];
   meetings: Meeting[];
 };
 
 
-/** Espace d'un groupe de travail : bureau, mots, rencontres et appel. Temps réel. */
+/** Espace d'un groupe de travail : bureau, mots, rendez-vous, documents. Temps réel. */
 export default function GroupSpacePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const router = useRouter();
@@ -80,11 +84,12 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
   const [msg, setMsg] = useState("");
   const [sending, setSending] = useState(false);
   const [meetingForm, setMeetingForm] = useState<Meeting | "new" | null>(null);
-  const [rollCall, setRollCall] = useState<Meeting | null>(null);
+  const [changing, setChanging] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   const members = useMemo(() => {
     if (!data) return [];
-    const order = (m: Member) => ["leader", "deputy", "secretary"].indexOf(roleOf(data.group, m.id) ?? "") + 1 || 9;
+    const order = (m: Member) => ["leader", "secretary", "secretary2"].indexOf(roleOf(data.group, m.id) ?? "") + 1 || 9;
     return data.members.slice().sort((a, b) => order(a) - order(b) || a.full_name.localeCompare(b.full_name, "fr"));
   }, [data]);
 
@@ -133,6 +138,21 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
   };
 
 
+  const upload = async (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    setUploading(true);
+    try {
+      await api(`/api/groups/${id}/documents`, { form: fd });
+      toast.success("Document ajouté");
+      refetch();
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const setRole = (m: Member, role: GroupRole | null) => {
     const cur = roleOf(g, m.id);
     const body: Record<string, string | null> = role ? { [`${role}_id`]: m.id } : cur && cur !== "leader" ? { [`${cur}_id`]: null } : {};
@@ -161,11 +181,16 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
               <span>{data.members.length} membre(s)</span>
               {upcoming.length > 0 && (
                 <span className="inline-flex items-center gap-1 text-accent">
-                  <CalendarClock className="h-3.5 w-3.5" /> {upcoming.length} rencontre(s) à venir
+                  <CalendarClock className="h-3.5 w-3.5" /> {upcoming.length} rendez-vous à venir
                 </span>
               )}
             </div>
           </div>
+          {me.can_change_group && (
+            <Button size="sm" variant="outline" icon={<ArrowRightLeft className="h-4 w-4" />} onClick={() => setChanging(true)}>
+              Changer de groupe
+            </Button>
+          )}
           {me.manager && (
             <Link href={`/dashboard/groups/${g.grouping_id}`}>
               <Button size="sm" variant="outline">
@@ -182,25 +207,23 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
           <Card>
             <CardHeader
               icon={<CalendarClock />}
-              title="Rencontres"
-              description={me.can_meet ? "Convoquez les membres, puis faites l'appel le jour de la rencontre." : "Convoquées par le chef de groupe ; l'appel est fait par le chef ou le sous-chef."}
+              title="Rendez-vous"
+              description={me.can_meet ? "Chaque nouveau rendez-vous est notifié à tous les membres." : "Fixés par le chef ou les secrétaires du groupe."}
               action={
                 me.can_meet && (
                   <Button size="sm" variant="primary" icon={<CalendarPlus className="h-4 w-4" />} onClick={() => setMeetingForm("new")}>
-                    Convoquer
+                    Nouveau
                   </Button>
                 )
               }
             />
             {!data.meetings.length ? (
-              <p className="px-5 py-10 text-center text-sm text-muted">Aucune rencontre pour l&apos;instant.</p>
+              <p className="px-5 py-10 text-center text-sm text-muted">Aucun rendez-vous pour l&apos;instant.</p>
             ) : (
               <div className="divide-y divide-line">
                 {[...upcoming.slice().sort((a, b) => +new Date(a.starts_at) - +new Date(b.starts_at)), ...past].map((m) => {
                   const d = new Date(m.starts_at);
                   const isUpcoming = upcoming.includes(m);
-                  const present = m.attendance.filter((a) => a.present === true).length;
-                  const called = m.attendance.some((a) => a.present !== null);
                   return (
                     <div key={m.id} className={cn("flex gap-4 p-4 sm:p-5", !isUpcoming && "opacity-75")}>
                       <div className={cn("flex w-14 shrink-0 flex-col items-center rounded-xl border py-2 text-center", isUpcoming ? "border-brand-300 bg-accent-soft" : "border-line bg-subtle")}>
@@ -213,8 +236,8 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <h4 className={cn("break-words font-semibold", m.status === "cancelled" && "line-through")}>{m.title}</h4>
-                              {m.status === "cancelled" && <Badge tone="red">Annulée</Badge>}
-                              {m.status === "done" && <Badge tone="green">Terminée</Badge>}
+                              {m.status === "cancelled" && <Badge tone="red">Annulé</Badge>}
+                              {m.status === "done" && <Badge tone="green">Terminé</Badge>}
                             </div>
                             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[13px] text-muted">
                               <span className="inline-flex items-center gap-1">
@@ -249,11 +272,11 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
                                       icon={<XCircle className="h-4 w-4" />}
                                       onClick={async () => {
                                         close();
-                                        if (await confirm({ title: "Annuler la rencontre ?", message: "Les membres seront prévenus.", confirmLabel: "Annuler la rencontre", danger: true }))
-                                          await run(() => api(`/api/groups/${id}/meetings/${m.id}`, { method: "PATCH", body: { status: "cancelled", tz: Intl.DateTimeFormat().resolvedOptions().timeZone } }), "Rencontre annulée");
+                                        if (await confirm({ title: "Annuler le rendez-vous ?", message: "Les membres seront prévenus.", confirmLabel: "Annuler le rendez-vous", danger: true }))
+                                          await run(() => api(`/api/groups/${id}/meetings/${m.id}`, { method: "PATCH", body: { status: "cancelled", tz: Intl.DateTimeFormat().resolvedOptions().timeZone } }), "Rendez-vous annulé");
                                       }}
                                     >
-                                      Annuler la rencontre
+                                      Annuler le rendez-vous
                                     </MenuItem>
                                   )}
                                   {me.can_meet && (
@@ -264,8 +287,8 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
                                         icon={<Trash2 className="h-4 w-4" />}
                                         onClick={async () => {
                                           close();
-                                          if (await confirm({ title: "Supprimer la rencontre ?", message: "Elle disparaîtra avec les réponses et l'appel.", confirmLabel: "Supprimer", danger: true }))
-                                            await run(() => api(`/api/groups/${id}/meetings/${m.id}`, { method: "DELETE" }), "Rencontre supprimée");
+                                          if (await confirm({ title: "Supprimer le rendez-vous ?", confirmLabel: "Supprimer", danger: true }))
+                                            await run(() => api(`/api/groups/${id}/meetings/${m.id}`, { method: "DELETE" }), "Rendez-vous supprimé");
                                         }}
                                       >
                                         Supprimer
@@ -278,31 +301,7 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
                           )}
                         </div>
                         {m.note && <p className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-subtle px-3 py-2 text-sm">{m.note}</p>}
-
-                        {/* Présence (appel fait par le chef ou le sous-chef) */}
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          {called ? (
-                            <span className="inline-flex items-center gap-1.5 rounded-full bg-success-50 px-2.5 py-1 text-xs font-medium text-success-700 dark:bg-success-500/10 dark:text-success-400">
-                              <ClipboardCheck className="h-3.5 w-3.5" /> Appel : {present} / {data.members.length} présent(s)
-                            </span>
-                          ) : (
-                            m.status !== "cancelled" && <span className="text-xs text-muted">Appel pas encore fait</span>
-                          )}
-                          {called && me.role && (() => {
-                            const mine = m.attendance.find((a) => a.student_id === me.id)?.present;
-                            return mine == null ? null : (
-                              <span className={cn("inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium", mine ? "bg-brand-50 text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" : "bg-red-50 text-red-700 dark:bg-red-500/10 dark:text-red-400")}>
-                                {mine ? <Check className="h-3.5 w-3.5" /> : <X className="h-3.5 w-3.5" />} Vous étiez {mine ? "présent(e)" : "absent(e)"}
-                              </span>
-                            );
-                          })()}
-                          {me.can_call && m.status !== "cancelled" && (
-                            <Button size="xs" variant={called ? "outline" : "primary"} className="ml-auto" icon={<ClipboardCheck className="h-3.5 w-3.5" />} onClick={() => setRollCall(m)}>
-                              {called ? "Modifier l'appel" : "Faire l'appel"}
-                            </Button>
-                          )}
-                        </div>
-                        <div className="mt-1.5 text-[11px] text-faint">Convoquée par {m.author_name ?? "—"}</div>
+                        <div className="mt-1.5 text-[11px] text-faint">Fixé par {m.author_name ?? "—"}</div>
                       </div>
                     </div>
                   );
@@ -313,7 +312,7 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
 
           {/* Mots du bureau */}
           <Card>
-            <CardHeader icon={<Megaphone />} title="Mots du bureau" description="Le chef, le sous-chef et le secrétaire laissent ici un mot aux membres." />
+            <CardHeader icon={<Megaphone />} title="Mots du bureau" description="Le chef et les secrétaires laissent ici un mot aux membres." />
             {me.can_post && (
               <div className="border-b border-line p-4">
                 <Textarea
@@ -364,6 +363,54 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
               </ul>
             )}
           </Card>
+
+          {/* Documents du groupe */}
+          <Card>
+            <CardHeader
+              icon={<FileUp />}
+              title="Documents"
+              description="Fichiers partagés entre les membres du groupe."
+              action={
+                (me.role || me.manager) && (
+                  <label className={cn("inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-fg", uploading && "pointer-events-none opacity-60")}>
+                    <FileUp className="h-4 w-4" /> {uploading ? "Envoi…" : "Ajouter"}
+                    <input type="file" hidden onChange={(e) => (e.target.files?.[0] && upload(e.target.files[0]), (e.target.value = ""))} />
+                  </label>
+                )
+              }
+            />
+            {!data.documents.length ? (
+              <p className="px-5 py-8 text-center text-sm text-muted">Aucun document pour l&apos;instant.</p>
+            ) : (
+              <ul className="divide-y divide-line">
+                {data.documents.map((d) => (
+                  <li key={d.id} className="flex items-center gap-3 px-4 py-2.5">
+                    <a href={`/api/documents/${d.id}/download`} className="flex min-w-0 flex-1 items-center gap-3 hover:text-accent">
+                      <Download className="h-4 w-4 shrink-0 text-accent" />
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium">{d.title}</span>
+                        <span className="block truncate text-xs text-muted">
+                          {d.owner_name ?? "—"} · {relTime(d.created_at)}
+                        </span>
+                      </span>
+                    </a>
+                    {(me.manager || me.role === "leader" || d.owner_id === me.id) && (
+                      <button
+                        onClick={async () => {
+                          if (await confirm({ title: "Supprimer ce document ?", confirmLabel: "Supprimer", danger: true }))
+                            await run(() => api(`/api/groups/${id}/documents?doc_id=${d.id}`, { method: "DELETE" }), "Document supprimé");
+                        }}
+                        className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-faint hover:bg-hover hover:text-red-600"
+                        aria-label="Supprimer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
         </div>
 
         {/* Membres */}
@@ -402,7 +449,7 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
                       {(close) => (
                         <>
                           <MenuLabel>Rôle</MenuLabel>
-                          {(me.manager ? (["leader", "deputy", "secretary"] as const) : (["deputy", "secretary"] as const)).map((k) => (
+                          {(me.manager ? (["leader", "secretary", "secretary2"] as const) : (["secretary", "secretary2"] as const)).map((k) => (
                             <MenuItem key={k} icon={<RoleIcon role={k} className="h-4 w-4" />} active={r === k} disabled={r === k || r === "leader"} onClick={() => (close(), setRole(m, k))}>
                               Nommer {ROLE_LABEL[k].toLowerCase()}
                             </MenuItem>
@@ -424,7 +471,7 @@ export default function GroupSpacePage({ params }: { params: Promise<{ id: strin
       </div>
 
       <MeetingModal groupId={id} meeting={meetingForm} onClose={() => setMeetingForm(null)} onSaved={() => (invalidateAll(), refetch())} />
-      <RollCallModal groupId={id} meeting={rollCall} members={members} group={g} onClose={() => setRollCall(null)} onSaved={() => (invalidateAll(), refetch())} />
+      {me.can_change_group && <ChangeGroupModal open={changing} groupingId={g.grouping_id} onClose={() => setChanging(false)} onMoved={(gid) => (setChanging(false), router.push(`/groups/${gid}`))} />}
     </div>
   );
 }
@@ -455,7 +502,7 @@ function MeetingModal({ groupId, meeting, onClose, onSaved }: { groupId: string;
       const body = { ...f, starts_at: new Date(f.starts_at).toISOString(), location: f.location || null, note: f.note || null, tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
       if (meeting === "new") await api(`/api/groups/${groupId}/meetings`, { body });
       else if (meeting) await api(`/api/groups/${groupId}/meetings/${meeting.id}`, { method: "PATCH", body });
-      toast.success(meeting === "new" ? "Rencontre convoquée" : "Rencontre modifiée", "Les membres ont été prévenus.");
+      toast.success(meeting === "new" ? "Rendez-vous fixé" : "Rendez-vous modifié", "Les membres ont été prévenus.");
       onSaved();
       onClose();
     } catch (e) {
@@ -469,7 +516,7 @@ function MeetingModal({ groupId, meeting, onClose, onSaved }: { groupId: string;
     <Modal
       open={!!meeting}
       onClose={onClose}
-      title={meeting === "new" ? "Convoquer une rencontre" : "Modifier la rencontre"}
+      title={meeting === "new" ? "Nouveau rendez-vous" : "Modifier le rendez-vous"}
       description="Tous les membres du groupe reçoivent une notification."
       footer={
         <>
@@ -477,7 +524,7 @@ function MeetingModal({ groupId, meeting, onClose, onSaved }: { groupId: string;
             Annuler
           </Button>
           <Button variant="primary" loading={busy} onClick={save} icon={<Send className="h-4 w-4" />}>
-            {meeting === "new" ? "Convoquer" : "Enregistrer"}
+            {meeting === "new" ? "Envoyer aux membres" : "Enregistrer"}
           </Button>
         </>
       }
@@ -511,111 +558,19 @@ function MeetingModal({ groupId, meeting, onClose, onSaved }: { groupId: string;
   );
 }
 
-/* ───────────── Appel ───────────── */
+/* ───────────── Changer de groupe (une seule fois) ───────────── */
 
-function RollCallModal({
-  groupId,
-  meeting,
-  members,
-  group,
-  onClose,
-  onSaved,
-}: {
-  groupId: string;
-  meeting: Meeting | null;
-  members: Member[];
-  group: Space["group"];
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const toast = useToast();
-  const [marks, setMarks] = useState<Record<string, boolean | null>>({});
-  const [key, setKey] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  if ((meeting?.id ?? null) !== key) {
-    setKey(meeting?.id ?? null);
-    if (meeting) {
-      const init: Record<string, boolean | null> = {};
-      for (const m of members) {
-        const a = meeting.attendance.find((x) => x.student_id === m.id);
-        init[m.id] = a?.present === true;
-      }
-      setMarks(init);
-    }
-  }
-  const count = Object.values(marks).filter((v) => v === true).length;
-
-  const save = async (close: boolean) => {
-    if (!meeting) return;
-    setBusy(true);
-    try {
-      await api(`/api/groups/${groupId}/meetings/${meeting.id}`, {
-        method: "PATCH",
-        body: { attendance: members.map((m) => ({ student_id: m.id, present: marks[m.id] === true })), ...(close ? { status: "done" } : {}) },
-      });
-      toast.success("Appel enregistré", `${count} présent(s) sur ${members.length}`);
-      onSaved();
-      onClose();
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
+function ChangeGroupModal({ open, groupingId, onClose, onMoved }: { open: boolean; groupingId: string; onClose: () => void; onMoved: (groupId: string) => void }) {
+  const { data } = useQuery<OpenGrouping[]>(open ? `/api/groups/open?grouping_id=${groupingId}` : null);
   return (
-    <Modal
-      open={!!meeting}
-      onClose={onClose}
-      title="Faire l'appel"
-      description={meeting ? `${meeting.title} · ${new Date(meeting.starts_at).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" })}` : undefined}
-      footer={
-        <>
-          <Button variant="ghost" onClick={() => save(false)} disabled={busy}>
-            Enregistrer
-          </Button>
-          <Button variant="primary" loading={busy} onClick={() => save(true)} icon={<ClipboardCheck className="h-4 w-4" />}>
-            Enregistrer et clôturer
-          </Button>
-        </>
-      }
-    >
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-        <span className="font-medium tabular">
-          {count} / {members.length} présent(s)
-        </span>
-        <div className="ml-auto flex gap-1.5">
-          <Button size="xs" variant="outline" onClick={() => setMarks(Object.fromEntries(members.map((m) => [m.id, true])))}>
-            Tous présents
-          </Button>
-          <Button size="xs" variant="ghost" onClick={() => setMarks(Object.fromEntries(members.map((m) => [m.id, false])))}>
-            Tout décocher
-          </Button>
-        </div>
-      </div>
-      <ul className="divide-y divide-line rounded-xl border border-line">
-        {members.map((m) => {
-          const on = marks[m.id] === true;
-          return (
-            <li key={m.id}>
-              <label className={cn("flex cursor-pointer items-center gap-3 px-3 py-2.5 transition", on ? "bg-success-50/60 dark:bg-success-500/5" : "hover:bg-hover")}>
-                <input
-                  type="checkbox"
-                  checked={on}
-                  onChange={(e) => setMarks({ ...marks, [m.id]: e.target.checked })}
-                  className="h-5 w-5 shrink-0 accent-[var(--color-success-600)]"
-                />
-                <Avatar name={m.full_name} src={m.avatar_url} size={30} />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium">{m.full_name}</div>
-                  <div className="text-xs text-muted">{roleOf(group, m.id) ? ROLE_LABEL[roleOf(group, m.id)!] : m.matricule || "Membre"}</div>
-                </div>
-                <span className={cn("shrink-0 text-xs font-medium", on ? "text-success-700 dark:text-success-400" : "text-faint")}>{on ? "Présent" : "Absent"}</span>
-              </label>
-            </li>
-          );
-        })}
-      </ul>
+    <Modal open={open} onClose={onClose} title="Changer de groupe" description="Vous ne pouvez changer de groupe qu'une seule fois. Vos rôles dans le groupe actuel seront retirés.">
+      {!data ? (
+        <p className="py-6 text-center text-sm text-muted">Chargement…</p>
+      ) : !data[0]?.groups.length ? (
+        <p className="py-6 text-center text-sm text-muted">Aucun autre groupe disponible.</p>
+      ) : (
+        <OpenGroupList grouping={data[0]} change onJoined={onMoved} />
+      )}
     </Modal>
   );
 }

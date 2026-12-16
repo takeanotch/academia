@@ -1,7 +1,9 @@
 "use client";
 
 /**
- * File d'attente des captures de surveillance (photos de la caméra).
+ * File d'attente des photos-preuves de la surveillance IA.
+ * Pendant le test, elles restent sur l'appareil (le serveur ne reçoit que le dépôt) ;
+ * elles partent juste après le dépôt de la copie (releaseEvidence).
  * Une capture qui ne part pas (coupure, connexion faible) est conservée — en mémoire ET dans IndexedDB, pour survivre
  * à un rechargement de la page — puis renvoyée automatiquement : toutes les 30 s, au retour du réseau et à la reprise du test.
  * Limites : 30 captures en attente, 8 essais chacune. Une réponse 4xx (copie déjà déposée, refus) abandonne la capture.
@@ -24,6 +26,22 @@ const mem = new Map<string, Item>();
 let timer: ReturnType<typeof setInterval> | null = null;
 let flushing = false;
 let listening = false;
+/** Tentatives en cours : leurs photos attendent le dépôt de la copie. */
+const held = new Set<string>();
+
+export function holdEvidence(attemptId: string) {
+  held.add(attemptId);
+}
+
+/** Copie déposée : on envoie les photos gardées sur l'appareil. */
+export async function releaseEvidence(attemptId: string) {
+  held.delete(attemptId);
+  await loadSaved(attemptId);
+  if (mem.size) {
+    ensureLoop();
+    void flushEvidence();
+  }
+}
 
 function openDb(): Promise<IDBDatabase | null> {
   return new Promise((resolve) => {
@@ -92,6 +110,7 @@ export async function flushEvidence() {
   flushing = true;
   try {
     for (const it of [...mem.values()]) {
+      if (held.has(it.attemptId)) continue;
       const r = await send(it);
       if (r === "retry") {
         it.tries++;
@@ -106,7 +125,7 @@ export async function flushEvidence() {
     }
   } finally {
     flushing = false;
-    if (!mem.size && timer) {
+    if (![...mem.values()].some((it) => !held.has(it.attemptId)) && timer) {
       clearInterval(timer);
       timer = null;
     }
@@ -133,6 +152,7 @@ export function queueEvidence(attemptId: string, type: string, blob: Blob, detai
   const it: Item = { id: `${attemptId}:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`, attemptId, type, detail: detail ? JSON.stringify(detail) : undefined, blob, tries: 0 };
   mem.set(it.id, it);
   void persist(it);
+  if (held.has(attemptId)) return; // envoyée après le dépôt
   ensureLoop();
   void flushEvidence();
 }

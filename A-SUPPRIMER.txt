@@ -1,0 +1,7 @@
+Fichiers à supprimer de ton projet :
+
+server/api/attempts/[id]/sync/      (dossier entier)
+server/api/attempts/[id]/answer/    (dossier entier)
+
+Base de données : rien à faire à la main, le schéma v13 s'applique tout seul au démarrage.
+Le fichier sql/13-....sql est fourni seulement si tu veux le lancer toi-même avant.

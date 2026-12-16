@@ -35,6 +35,7 @@ type Grouping = {
   upcoming_meetings: number;
   author_name: string | null;
   evaluations: number;
+  mode: "auto" | "self";
 };
 type Course = { id: string; code: string; name: string; students_count: number };
 
@@ -51,6 +52,7 @@ function GroupsPage() {
   const sp = useSearchParams();
   const [courseId, setCourseId] = useState(sp.get("course") || "");
   const [open, setOpen] = useState(sp.get("new") === "1");
+  const [openSelf, setOpenSelf] = useState(false);
   const { data: courses } = useQuery<Course[]>("/api/courses", { live: ["courses"] });
   const { data, loading } = useQuery<Grouping[]>(`/api/groups${courseId ? `?course_id=${courseId}` : ""}`, { live: ["groups", "courses"] });
 
@@ -59,7 +61,7 @@ function GroupsPage() {
       <PageHeader
         title="Groupes de travail"
         count={data?.length}
-        description="Répartissez automatiquement les étudiants d'un cours en groupes, désignez le bureau et suivez les rencontres."
+        description="Répartissez les étudiants automatiquement, ou créez des groupes vides que les étudiants choisissent eux-mêmes."
         actions={
           <>
             <div className="w-full sm:w-64">
@@ -72,8 +74,11 @@ function GroupsPage() {
                 ))}
               </Select>
             </div>
+            <Button variant="outline" icon={<UsersRound className="h-4 w-4" />} onClick={() => setOpenSelf(true)}>
+              Groupes au choix
+            </Button>
             <Button variant="primary" icon={<Plus className="h-4 w-4" />} onClick={() => setOpen(true)}>
-              Nouveau groupement
+              Répartition automatique
             </Button>
           </>
         }
@@ -103,6 +108,11 @@ function GroupsPage() {
                 <span className="truncate text-xs font-medium text-muted">
                   {g.course_code} · {g.course_name}
                 </span>
+                {g.mode === "self" && (
+                  <Badge tone="blue" className={g.is_published ? "ml-auto" : ""}>
+                    Au choix
+                  </Badge>
+                )}
                 {!g.is_published && (
                   <Badge tone="gray" className="ml-auto">
                     <EyeOff className="h-3 w-3" /> Masqué
@@ -128,7 +138,7 @@ function GroupsPage() {
                 </span>
                 {g.upcoming_meetings > 0 && (
                   <span className="inline-flex items-center gap-1.5 text-accent">
-                    <CalendarClock className="h-4 w-4" /> {g.upcoming_meetings} rencontre{g.upcoming_meetings > 1 ? "s" : ""}
+                    <CalendarClock className="h-4 w-4" /> {g.upcoming_meetings} rendez-vous
                   </span>
                 )}
               </div>
@@ -142,9 +152,102 @@ function GroupsPage() {
       )}
 
       <CreateGroupingModal open={open} onClose={() => setOpen(false)} courses={courses || []} defaultCourse={courseId} />
+      <CreateSelfGroupsModal open={openSelf} onClose={() => setOpenSelf(false)} courses={courses || []} defaultCourse={courseId} />
     </>
   );
 }
+
+/** Groupes en libre choix : groupes vides ; chaque étudiant du cours choisit son groupe et son rôle. */
+function CreateSelfGroupsModal({ open, onClose, courses, defaultCourse }: { open: boolean; onClose: () => void; courses: Course[]; defaultCourse: string }) {
+  const toast = useToast();
+  const router = useRouter();
+  const [f, setF] = useState({ course_id: "", title: "", description: "", count: 5, pattern: "Groupe {n}", max: "" });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (open) setF((x) => ({ ...x, course_id: x.course_id || defaultCourse || courses[0]?.id || "" }));
+  }, [open, defaultCourse, courses]);
+  const names = useMemo(() => groupNames(f.pattern, Math.max(1, Math.min(200, f.count))), [f.pattern, f.count]);
+  const course = courses.find((c) => c.id === f.course_id);
+
+  const submit = async () => {
+    if (!f.course_id) return toast.warning("Choisissez un cours");
+    if (!f.title.trim()) return toast.warning("Donnez un titre (ex. « TP réseaux »)");
+    setBusy(true);
+    try {
+      const r = await api<{ id: string; groups: number }>("/api/groups", {
+        body: { mode: "self", course_id: f.course_id, title: f.title, description: f.description || null, names, max_members: f.max ? Number(f.max) : null, is_published: true },
+      });
+      toast.success(`${r.groups} groupe(s) créé(s)`, "Les étudiants du cours peuvent maintenant choisir leur groupe.");
+      invalidateAll();
+      onClose();
+      router.push(`/dashboard/groups/${r.id}`);
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Groupes au choix"
+      description="Vous créez les groupes sans personne dedans. Chaque étudiant du cours choisit son groupe et son rôle : chef de groupe, secrétaire 1, secrétaire 2 ou membre simple."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Annuler
+          </Button>
+          <Button variant="primary" loading={busy} onClick={submit} icon={<Users2 className="h-4 w-4" />}>
+            Créer {names.length} groupe{names.length > 1 ? "s" : ""}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Cours" required>
+          <Select value={f.course_id} onChange={(e) => setF({ ...f, course_id: e.target.value })} searchable>
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.code} — {c.name} ({c.students_count})
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="Titre" required>
+          <Input value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} placeholder="ex. TP 2 — Réseaux locaux" maxLength={160} />
+        </Field>
+        <Field label="Consignes" hint="optionnel">
+          <Textarea value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} className="min-h-[60px]" />
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Nombre de groupes" required>
+            <Input type="number" min={1} max={200} value={f.count} onChange={(e) => setF({ ...f, count: Math.max(1, Math.min(200, Number(e.target.value) || 1)) })} />
+          </Field>
+          <Field label="Membres max." hint="vide = sans limite">
+            <Input type="number" min={1} max={500} value={f.max} placeholder="Sans limite" onChange={(e) => setF({ ...f, max: e.target.value })} />
+          </Field>
+        </div>
+        <Field label="Noms des groupes">
+          <Select value={f.pattern} onChange={(e) => setF({ ...f, pattern: e.target.value })}>
+            {NAME_PRESETS.map((p) => (
+              <option key={p.pattern} value={p.pattern}>
+                {p.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <p className="text-xs text-muted">
+          {names.slice(0, 8).join(", ")}
+          {names.length > 8 ? "…" : ""}
+          {course ? ` · ${course.students_count} étudiant(s) inscrit(s) au cours` : ""}
+        </p>
+      </div>
+    </Modal>
+  );
+}
+
 
 /* ───────────────────────── Création avec aperçu en direct ───────────────────────── */
 

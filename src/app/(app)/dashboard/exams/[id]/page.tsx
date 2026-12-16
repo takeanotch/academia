@@ -4,6 +4,7 @@ import { use, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "@/lib/navigation";
 import {
+  Sparkles,
   CalendarClock,
   CheckCheck,
   FileText,
@@ -34,6 +35,7 @@ import { Avatar, Badge, EmptyState, PageLoader, Loader } from "@/components/ui/f
 import { MenuItem, Popover, useConfirm } from "@/components/ui/overlay";
 import { useToast } from "@/components/ui/toast";
 import { DataTable, type Column } from "@/components/data-table/data-table";
+import { QuestionImportModal } from "@/components/exam/question-import";
 import { QuestionEditor, Q_TYPES, newQuestion, type QDraft, type QType, uploadPendingFiles, hasPendingFiles } from "@/components/exam/question-editor";
 import { DocList, UploadModal, type Doc } from "@/components/documents-panel";
 import { EXAM_STATUS } from "@/components/exam/shared";
@@ -103,6 +105,7 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
   const [tab, setTab] = useTabState<"questions" | "settings" | "anticheat" | "documents" | "attempts">("questions", ["questions", "settings", "anticheat", "documents", "attempts"]);
   const [questions, setQuestions] = useState<QDraft[]>([]);
   const [dirty, setDirty] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -264,7 +267,7 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
       />
 
       {tab === "questions" && (
-        <div className="mx-auto max-w-4xl space-y-4">
+        <div className="mx-auto max-w-4xl space-y-2">
           {questions.map((q, i) => (
             <QuestionEditor
               key={q._key}
@@ -323,6 +326,9 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
                 ))
               }
             </Popover>
+            <Button variant="ghost" icon={<Sparkles className="h-4 w-4" />} onClick={() => setImportOpen(true)} className="whitespace-nowrap" title="Coller des questions générées par une IA">
+              Importer
+            </Button>
             <span className="order-first w-full whitespace-nowrap text-center text-sm text-muted sm:order-none sm:w-auto">
               Total : <b className="text-fg">{fmtScore(total)} pts</b>
               {dirty && <span className="ml-2 text-amber-600">· non enregistré</span>}
@@ -338,6 +344,19 @@ export default function ExamBuilder({ params }: { params: Promise<{ id: string }
       {tab === "anticheat" && <AntiCheatTab exam={exam} onSave={patch} />}
       {tab === "documents" && <DocumentsTab exam={exam} refetch={refetch} />}
       {tab === "attempts" && <AttemptsTab examId={id} />}
+
+      <QuestionImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImport={(qs) => {
+          setQuestions((x) => [...x, ...qs]);
+          setDirty(true);
+          setTimeout(() => {
+            const el = document.getElementById("app-scroll");
+            el?.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+          }, 50);
+        }}
+      />
     </>
   );
 }
@@ -708,7 +727,7 @@ function Choice({ on, onClick, icon, title, desc, disabled }: { on: boolean; onC
 
 /* ═══════════════ Anti-triche (onglet dédié) ═══════════════ */
 function AntiCheatTab({ exam, onSave }: { exam: Exam; onSave: (b: Record<string, unknown>, msg?: string) => Promise<void> }) {
-  const [ac, setAc] = useState<AntiCheatSettings>({ camera_interval_sec: 60, max_violations: 0, ...exam.settings });
+  const [ac, setAc] = useState<AntiCheatSettings>({ max_violations: 0, ...exam.settings });
   const n = activeRules(ac);
   return (
     <Card className="max-w-4xl">

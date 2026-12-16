@@ -4,7 +4,7 @@ import { use, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "@/lib/navigation";
 import { ArrowLeft, CalendarClock, Clock, Download, ListChecks, Play, ShieldCheck, Timer } from "lucide-react";
-import { Card, CardHeader, PageHeader } from "@/components/ui/layout";
+import { PageHeader } from "@/components/ui/layout";
 import { Badge, PageLoader } from "@/components/ui/feedback";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/toast";
@@ -71,9 +71,9 @@ export default function StudentExam({ params }: { params: Promise<{ id: string }
           </Link>
         }
       />
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-        <div className="space-y-6">
-          <Card className="p-6">
+      <div className="grid gap-x-10 gap-y-8 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="space-y-8">
+          <section>
             <div className="flex flex-wrap gap-2">
               <Badge tone="blue">
                 <ListChecks className="h-3 w-3" /> {e.questions_count} questions
@@ -115,31 +115,34 @@ export default function StudentExam({ params }: { params: Promise<{ id: string }
                 <p className="rounded-xl bg-subtle px-4 py-3 text-sm text-muted">Vous avez utilisé toutes vos tentatives.</p>
               )}
             </div>
-          </Card>
+          </section>
           {e.attachments.length > 0 && (
-            <Card>
-              <CardHeader title="Documents du test" />
-              <ul className="divide-y divide-line">
+            <section className="border-t border-line pt-6">
+              <h2 className="text-sm font-semibold">Documents du test</h2>
+              <ul className="mt-2 divide-y divide-line">
                 {e.attachments.map((d) => (
                   <li key={d.id}>
-                    <a href={`/api/documents/${d.id}/download`} className="flex items-center gap-3 px-5 py-3 text-sm hover:bg-subtle">
+                    <a href={`/api/documents/${d.id}/download`} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-3 text-sm hover:bg-subtle">
                       <Download className="h-4 w-4 text-accent" /> {d.title}
                     </a>
                   </li>
                 ))}
               </ul>
-            </Card>
+            </section>
           )}
         </div>
-        <Card>
-          <CardHeader title="Mes tentatives" description={`${e.attempts.length} / ${e.max_attempts}`} />
-          <ul className="divide-y divide-line">
+        <section className="border-t border-line pt-6 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0">
+          <h2 className="text-sm font-semibold">
+            Mes tentatives <span className="font-normal text-muted">{e.attempts.length} / {e.max_attempts}</span>
+          </h2>
+          <ul className="mt-2 divide-y divide-line">
             {e.attempts.map((a) => (
               <li key={a.id}>
-                <Link href={`/take/${a.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-subtle">
+                <Link href={`/take/${a.id}`} className="-mx-2 flex items-center gap-3 rounded-lg px-2 py-3 hover:bg-subtle">
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-medium">Tentative {a.attempt_no}</div>
                     <div className="text-xs text-muted">{fmtDateTime(a.submitted_at || a.started_at)}</div>
+                    {a.status !== "in_progress" && <div className="mt-0.5 text-xs font-medium text-accent">Voir ma cote →</div>}
                   </div>
                   {a.score != null ? (
                     <b className="tabular">
@@ -151,9 +154,9 @@ export default function StudentExam({ params }: { params: Promise<{ id: string }
                 </Link>
               </li>
             ))}
-            {!e.attempts.length && <li className="px-5 py-8 text-center text-sm text-muted">Aucune tentative</li>}
+            {!e.attempts.length && <li className="py-8 text-center text-sm text-muted">Aucune tentative</li>}
           </ul>
-        </Card>
+        </section>
       </div>
     </>
   );

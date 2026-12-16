@@ -13,6 +13,8 @@ import {
   Clock,
   CloudOff,
   Download,
+  Eye,
+  EyeOff,
   FileUp,
   Loader2,
   Maximize,
@@ -30,12 +32,13 @@ import { Modal } from "@/components/ui/overlay";
 import { Spinner } from "@/components/ui/feedback";
 import { useToast } from "@/components/ui/toast";
 import { LogoMark } from "@/components/logo";
-import { useAiProctor } from "@/components/exam/use-ai-proctor";
-import { FLAG_LABEL, type Flag } from "@/components/exam/ai-proctor";
+import { useAiProctor, type AiStatus } from "@/components/exam/use-ai-proctor";
+import { useVoiceDetector } from "@/components/exam/use-voice-detector";
+import { FLAG_LABEL, loadProctorModels, type Flag } from "@/components/exam/ai-proctor";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { AnswerView, QuestionAttachment, type AttemptPayload, type AttemptQuestion } from "@/components/exam/answer-view";
+import { QuestionAttachment, type AttemptPayload, type AttemptQuestion } from "@/components/exam/answer-view";
 import { api, ApiError, navStart } from "@/lib/client";
-import { queueEvidence, resumeEvidence } from "@/lib/evidence-queue";
+import { holdEvidence, queueEvidence, releaseEvidence, resumeEvidence } from "@/lib/evidence-queue";
 import { warmOfflineCache } from "@/lib/offline";
 import { cn, fileSize, fmtDateTime, fmtScore } from "@/lib/utils";
 import { FileChip } from "@/components/file-icon";
@@ -50,7 +53,7 @@ type Settings = {
   detect_resize?: boolean;
   require_fullscreen?: boolean;
   camera?: boolean;
-  camera_interval_sec?: number;
+  detect_voice?: boolean;
   ai_proctoring?: boolean;
   max_violations?: number;
 } & ExamFlow;
@@ -63,12 +66,53 @@ const RULES: { key: keyof Settings; label: string }[] = [
   { key: "detect_tab_switch", label: "Changement d'onglet surveillé" },
   { key: "detect_resize", label: "Redimensionnement surveillé" },
   { key: "require_fullscreen", label: "Plein écran obligatoire" },
-  { key: "camera", label: "Caméra activée (captures périodiques)" },
+  { key: "camera", label: "Caméra activée" },
+  { key: "detect_voice", label: "Micro : parler pendant le test est signalé (aucun son enregistré)" },
   { key: "ai_proctoring", label: "Surveillance IA de la caméra (visage, regard, téléphone, livre)" },
 ];
 
-/** Copie de secours toutes les 2 min 30 (+ 0 à 60 s selon l'étudiant). */
-const BACKUP_MS = 150_000;
+/* ───────── Plein écran : API standard + préfixe webkit (Safari). L'iPhone n'a pas de plein écran pour les pages. ───────── */
+type FsDoc = Document & { webkitFullscreenElement?: Element | null; webkitFullscreenEnabled?: boolean; webkitExitFullscreen?: () => Promise<void> | void };
+type FsEl = HTMLElement & { webkitRequestFullscreen?: () => Promise<void> | void };
+const fsElement = () => document.fullscreenElement ?? (document as FsDoc).webkitFullscreenElement ?? null;
+/** Le navigateur sait-il mettre une page en plein écran ? (non sur iPhone) */
+const fsSupported = () => {
+  const el = document.documentElement as FsEl;
+  const enabled = document.fullscreenEnabled ?? (document as FsDoc).webkitFullscreenEnabled;
+  return Boolean((el.requestFullscreen || el.webkitRequestFullscreen) && enabled !== false);
+};
+const enterFullscreen = async () => {
+  const el = document.documentElement as FsEl;
+  if (el.requestFullscreen) return el.requestFullscreen();
+  if (el.webkitRequestFullscreen) return el.webkitRequestFullscreen();
+  throw new Error("unsupported");
+};
+const exitFullscreen = () => {
+  const d = document as FsDoc;
+  if (document.exitFullscreen) return document.exitFullscreen().catch(() => {});
+  return d.webkitExitFullscreen?.();
+};
+/** Un champ de saisie a le focus (le clavier du téléphone est ouvert) */
+const typing = () => {
+  const a = document.activeElement as HTMLElement | null;
+  return !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable);
+};
+
+const VIOLATION_LABEL: Record<string, string> = {
+  copy: "Copie interdite",
+  cut: "Copie interdite",
+  paste: "Collage interdit",
+  context_menu: "Clic droit interdit",
+  tab_switch: "Vous avez quitté le test",
+  blur: "Vous avez quitté la fenêtre du test",
+  resize: "Fenêtre réduite",
+  fullscreen_exit: "Sortie du plein écran",
+  shortcut: "Raccourci clavier interdit",
+  devtools: "Outils de développement interdits",
+  print: "Impression interdite",
+  camera_lost: "Caméra coupée",
+  camera_denied: "Caméra refusée",
+};
 const VIOLATIONS = new Set(["copy", "cut", "paste", "context_menu", "tab_switch", "blur", "resize", "fullscreen_exit", "shortcut", "devtools", "print", "camera_lost", "camera_denied"]);
 
 export function TakeExam({ attemptId, studentName }: { attemptId: string; studentName: string }) {
@@ -83,7 +127,9 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   const [maxPage, setMaxPage] = useState(0);
   /** Début de la question affichée (heure du serveur), pour le minuteur par question */
   const [qStart, setQStart] = useState<number | null>(null);
-  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  /** Alerte de triche : cadre rouge autour de l'écran + fenêtre d'avertissement */
+  const [cheatAlert, setCheatAlert] = useState<{ title: string; body: string; n: number } | null>(null);
+  const [flash, setFlash] = useState(false);
   const [violations, setViolations] = useState(0);
   const [fsLost, setFsLost] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -98,8 +144,10 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   const offset = useRef(0);
   const pending = useRef<Record<string, unknown>>({});
   const submittingRef = useRef(false);
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const micRef = useRef<MediaStream | null>(null);
+  const [mic, setMic] = useState<MediaStream | null>(null);
   const finished = useRef(false);
 
   const load = useCallback(async () => {
@@ -149,6 +197,8 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       setAnswers(a);
       setFiles(f);
       if (d.status !== "in_progress") finished.current = true;
+      // Pendant le test, les photos-preuves restent sur l'appareil jusqu'au dépôt
+      if (d.status === "in_progress") holdEvidence(attemptId);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -158,10 +208,10 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     load();
   }, [load]);
 
-  // Captures de surveillance restées sur l'appareil (coupure ou page rechargée) : renvoi automatique
+  // Photos-preuves restées sur l'appareil : envoyées seulement une fois la copie déposée
   useEffect(() => {
-    void resumeEvidence(attemptId);
-  }, [attemptId]);
+    if (data && data.status !== "in_progress") void resumeEvidence(attemptId);
+  }, [attemptId, data]);
 
   // Une fois le sujet chargé : mise en cache de l'application pour pouvoir la recharger sans réseau
   useEffect(() => {
@@ -177,17 +227,10 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
 
   /* ───────── Test « d'abord dans le navigateur » ─────────
    * Tout se passe sur l'appareil : chaque réponse et chaque événement de surveillance est écrit
-   * dans le navigateur (localStorage), sans appel au serveur.
-   *  - Copie de secours : une seule requête toutes les ~2 min 30 (réponses modifiées + journal),
-   *    pour ne rien perdre si l'appareil tombe en panne et pouvoir reprendre ailleurs.
-   *  - Dépôt : une seule requête avec la copie complète.
-   * Sans réseau, rien n'est perdu : les envois repartent dès le retour de la connexion.
-   * 700 étudiants pendant 1 h ≈ 15 000 requêtes au lieu de ~200 000.
+   * dans le navigateur (localStorage), sans aucun appel au serveur pendant le test.
+   * Le serveur ne reçoit qu'une requête : le dépôt, avec la copie complète et le journal.
+   * Sans réseau au moment du dépôt, il est mis en attente et repart dès le retour de la connexion.
    */
-  const inFlight = useRef(false);
-  const lastBackup = useRef(Date.now());
-  /** Décalage propre à chaque étudiant : les copies de secours de toute la salle ne partent pas en même temps. */
-  const jitter = useRef(Math.floor(Math.random() * 60_000));
   const localKey = `attempt:${attemptId}`;
   const submitKey = `attempt:${attemptId}:submit`;
   const eventsKey = `attempt:${attemptId}:events`;
@@ -208,69 +251,22 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   useEffect(() => {
     try {
       const q = JSON.parse(localStorage.getItem(eventsKey) || "[]");
-      if (Array.isArray(q) && q.length && !eventQueue.current.length) eventQueue.current = q;
+      if (Array.isArray(q) && q.length && !eventQueue.current.length) {
+        eventQueue.current = q;
+        setViolations((v) => Math.max(v, (data?.violations ?? 0) + q.filter((e: { type: string }) => VIOLATIONS.has(e.type)).length));
+      }
     } catch {
       /* ignore */
     }
-  }, [eventsKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [eventsKey, data?.id]);
 
   const submitRef = useRef<(reason: "submit" | "timeout" | "violations") => void>(() => {});
 
-  /** Copie de secours : réponses modifiées depuis la dernière copie + journal, en une requête. */
-  const backup = useCallback(async () => {
-    if (inFlight.current || finished.current) return false;
-    const entries = Object.entries(pending.current);
-    const events = eventQueue.current.slice();
-    if (!entries.length && !events.length) return true;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      setOnline(false);
-      return false;
-    }
-    inFlight.current = true;
-    pending.current = {};
-    setSaveState("saving");
-    const t0 = Date.now();
-    try {
-      const r = await api<{ violations: number; auto_submitted: boolean }>(`/api/attempts/${attemptId}/sync`, {
-        invalidate: false,
-        timeout: 60_000,
-        body: { answers: entries.map(([question_id, answer]) => ({ question_id, answer: answer ?? null })), events },
-      });
-      eventQueue.current = eventQueue.current.slice(events.length);
-      persistEvents();
-      lastBackup.current = Date.now();
-      setSaveState("saved");
-      setOnline(true);
-      setWeakMeasured(Date.now() - t0 > 6000);
-      setViolations(r.violations);
-      if (r.auto_submitted) {
-        finished.current = true;
-        toast.error("Copie déposée automatiquement", "Nombre maximal d'infractions atteint.");
-        submitRef.current("violations"); // envoie quand même la copie complète
-      }
-      return true;
-    } catch (e) {
-      // Remise en file (sans écraser une saisie plus récente)
-      entries.forEach(([k, v]) => {
-        if (!(k in pending.current)) pending.current[k] = v;
-      });
-      if (e instanceof ApiError && e.status === 409) {
-        // Le serveur a clos la tentative (heure limite) : on lui envoie la copie complète
-        submitRef.current("timeout");
-        return false;
-      }
-      setSaveState("error");
-      if (!(e instanceof ApiError) || e.status >= 500) setOnline(false);
-      return false;
-    } finally {
-      inFlight.current = false;
-    }
-  }, [attemptId, persistEvents, toast]);
 
   const setAnswer = (qid: string, v: unknown) => {
     setAnswers((a) => ({ ...a, [qid]: v }));
     pending.current[qid] = v;
-    setSaveState("idle");
     try {
       const local = JSON.parse(localStorage.getItem(localKey) || "{}");
       localStorage.setItem(localKey, JSON.stringify({ ...local, [qid]: v }));
@@ -279,48 +275,25 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     }
   };
 
-  // Horloge + copie de secours périodique
+  // Horloge
   useEffect(() => {
     if (!inProgress || !started) return;
-    const t = setInterval(() => {
-      setNow(Date.now());
-      const waiting = Object.keys(pending.current).length > 0 || eventQueue.current.length > 0;
-      // Hors ligne : nouvel essai toutes les 30 s
-      const due = Date.now() - lastBackup.current > (online ? BACKUP_MS + jitter.current : 30_000);
-      if (waiting && due) {
-        lastBackup.current = Date.now();
-        backup();
-      }
-    }, 1000);
+    const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
-  }, [inProgress, started, backup, online]);
+  }, [inProgress, started]);
 
-  // Réseau + copie de secours quand la page se ferme ou passe en arrière-plan (au plus une fois par minute)
+  // État du réseau (affiché à l'étudiant ; aucun envoi pendant le test)
   useEffect(() => {
     const goOnline = () => setOnline(true);
     const goOffline = () => setOnline(false);
-    let lastBeacon = 0;
-    const beacon = () => {
-      if (finished.current || !navigator.sendBeacon || Date.now() - lastBeacon < 60_000) return;
-      const entries = Object.entries(pending.current);
-      if (!entries.length && !eventQueue.current.length) return;
-      lastBeacon = Date.now();
-      const body = JSON.stringify({ answers: entries.map(([question_id, answer]) => ({ question_id, answer: answer ?? null })), events: eventQueue.current });
-      navigator.sendBeacon(`/api/attempts/${attemptId}/sync`, new Blob([body], { type: "application/json" }));
-    };
-    const onHide = () => document.visibilityState === "hidden" && beacon();
     window.addEventListener("online", goOnline);
     window.addEventListener("offline", goOffline);
-    window.addEventListener("pagehide", beacon);
-    document.addEventListener("visibilitychange", onHide);
     if (navigator.onLine === false) setOnline(false);
     return () => {
       window.removeEventListener("online", goOnline);
       window.removeEventListener("offline", goOffline);
-      window.removeEventListener("pagehide", beacon);
-      document.removeEventListener("visibilitychange", onHide);
     };
-  }, [attemptId]);
+  }, []);
 
   // Qualité du réseau annoncée par le navigateur (Chrome/Android) : 2G, latence très élevée…
   useEffect(() => {
@@ -333,9 +306,9 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
   }, []);
 
   // Hors ligne : petit test de connexion toutes les ~15 s (route sans base de données) pour savoir
-  // dès que le réseau revient, puis envoi de la copie de secours en attente.
+  // dès que le réseau revient.
   useEffect(() => {
-    if (online && saveState !== "error") return;
+    if (online) return;
     if (!started || !inProgress) return;
     let stop = false;
     const probe = async () => {
@@ -347,8 +320,6 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
         if (stop || !r.ok) return;
         setWeakMeasured(Date.now() - t0 > 3000);
         setOnline(true);
-        if (Object.keys(pending.current).length || eventQueue.current.length) backup();
-        else setSaveState("idle");
       } catch {
         /* toujours hors ligne */
       } finally {
@@ -360,18 +331,27 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       stop = true;
       clearInterval(t);
     };
-  }, [online, saveState, started, inProgress, backup]);
+  }, [online, started, inProgress]);
 
-  const net: "online" | "weak" | "offline" = !online || saveState === "error" ? "offline" : weakNav || weakMeasured ? "weak" : "online";
+  const net: "online" | "weak" | "offline" = !online ? "offline" : weakNav || weakMeasured ? "weak" : "online";
   const prevNet = useRef(net);
   useEffect(() => {
     if (!started || !inProgress || prevNet.current === net) return;
     if (net === "weak") toast.warning("Connexion faible", "Continuez normalement : vos réponses restent gardées sur cet appareil.");
-    else if (net === "online" && prevNet.current === "offline") toast.success("Connexion rétablie", "Vos réponses sont de nouveau envoyées.");
+    else if (net === "online" && prevNet.current === "offline") toast.success("Connexion rétablie");
     prevNet.current = net;
   }, [net, started, inProgress, toast]);
 
-  /* ───────── Journal d'infractions (compté sur l'appareil, envoyé avec les copies) ───────── */
+  /* ───────── Alerte de triche : cadre rouge + fenêtre ───────── */
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const warnCheat = (title: string, body: string, n: number) => {
+    setCheatAlert({ title, body, n });
+    setFlash(true);
+    if (flashTimer.current) clearTimeout(flashTimer.current);
+    flashTimer.current = setTimeout(() => setFlash(false), 4000);
+  };
+
+  /* ───────── Journal d'infractions (compté sur l'appareil, envoyé avec le dépôt) ───────── */
   const lastEvent = useRef<Record<string, number>>({});
   const violationsRef = useRef(0);
   violationsRef.current = violations;
@@ -390,10 +370,11 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       if (max > 0 && n >= max) {
         toast.error("Copie déposée automatiquement", "Nombre maximal d'infractions atteint.");
         submitRef.current("violations");
-      } else if (max > 0) {
-        toast.warning(`Infraction enregistrée (${n}/${max})`, "Au-delà, votre copie sera déposée automatiquement.");
+      } else {
+        warnCheat(VIOLATION_LABEL[type] ?? "Action interdite", max > 0 ? `Infraction ${n} sur ${max} : au-delà, votre copie sera déposée automatiquement.` : "Cette action est enregistrée et visible par votre enseignant.", n);
       }
     },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [persistEvents, toast]
   );
 
@@ -425,9 +406,11 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
         } catch {
           /* ignore */
         }
+        void releaseEvidence(attemptId);
         if (r.late_seconds) toast.warning("Copie reçue en retard", `Elle est arrivée ${Math.ceil(r.late_seconds / 60)} min après l'heure limite. Votre enseignant en est informé.`);
-        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        if (fsElement()) void exitFullscreen();
         streamRef.current?.getTracks().forEach((t) => t.stop());
+        micRef.current?.getTracks().forEach((t) => t.stop());
         await load();
       } catch (e) {
         if (e instanceof ApiError && e.status < 500 && e.status !== 408) {
@@ -534,27 +517,41 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
         } else if (k === "printscreen") report("shortcut");
       }
     };
+    // Page cachée (autre application, onglet, écran du téléphone éteint) : tolérée moins de 3 s,
+    // au-delà l'infraction est enregistrée au retour avec sa durée.
+    let hiddenAt = 0;
     const onVis = () => {
-      if (s.detect_tab_switch && document.visibilityState === "hidden") report("tab_switch");
+      if (!s.detect_tab_switch) return;
+      if (document.visibilityState === "hidden") hiddenAt = Date.now();
+      else if (hiddenAt) {
+        const ms = Date.now() - hiddenAt;
+        hiddenAt = 0;
+        if (ms >= 3000 && !finished.current) report("tab_switch", { duree_s: Math.round(ms / 100) / 10 });
+      }
     };
     let blurT: ReturnType<typeof setTimeout> | null = null;
     const onBlur = () => {
       if (!s.detect_tab_switch) return;
-      blurT = setTimeout(() => document.visibilityState === "visible" && !document.hasFocus() && report("blur"), 400);
+      blurT = setTimeout(() => document.visibilityState === "visible" && !document.hasFocus() && !typing() && report("blur"), 400);
     };
     const onFocus = () => blurT && clearTimeout(blurT);
     let resizeT: ReturnType<typeof setTimeout> | null = null;
+    // Sur téléphone/tablette, ouvrir le clavier pour écrire réduit la hauteur de la page : ce n'est pas de la triche.
+    // On ne regarde donc que la largeur sur écran tactile, et jamais pendant la saisie.
+    const touch = window.matchMedia?.("(pointer: coarse)").matches;
     const onResize = () => {
       if (!s.detect_resize) return;
       if (resizeT) clearTimeout(resizeT);
       resizeT = setTimeout(() => {
-        const small = window.innerWidth < screen.availWidth * 0.8 || window.innerHeight < screen.availHeight * 0.7;
-        if (small) report("resize", { w: window.innerWidth, h: window.innerHeight });
+        if (typing()) return;
+        const narrow = window.innerWidth < screen.availWidth * 0.8 && window.innerWidth < screen.availHeight * 0.8;
+        const short = !touch && window.innerHeight < screen.availHeight * 0.7;
+        if (narrow || short) report("resize", { w: window.innerWidth, h: window.innerHeight });
       }, 600);
     };
     const onFs = () => {
-      if (!s.require_fullscreen) return;
-      if (!document.fullscreenElement && !finished.current) {
+      if (!s.require_fullscreen || !fsSupported()) return;
+      if (!fsElement() && !finished.current) {
         setFsLost(true);
         report("fullscreen_exit");
       } else setFsLost(false);
@@ -569,6 +566,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("visibilitychange", onVis);
     document.addEventListener("fullscreenchange", onFs);
+    document.addEventListener("webkitfullscreenchange", onFs);
     document.addEventListener("selectstart", onSelect);
     window.addEventListener("blur", onBlur);
     window.addEventListener("focus", onFocus);
@@ -585,6 +583,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       document.removeEventListener("keydown", onKey, true);
       document.removeEventListener("visibilitychange", onVis);
       document.removeEventListener("fullscreenchange", onFs);
+      document.removeEventListener("webkitfullscreenchange", onFs);
       document.removeEventListener("selectstart", onSelect);
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("focus", onFocus);
@@ -594,13 +593,49 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started, inProgress, report, JSON.stringify(settings)]);
 
+  /* ───────── Écran toujours allumé pendant le test (Wake Lock, Chrome/Android, Safari 16.4+) ───────── */
+  useEffect(() => {
+    if (!started || !inProgress) return;
+    type Lock = { release: () => Promise<void> };
+    const wl = (navigator as Navigator & { wakeLock?: { request: (t: "screen") => Promise<Lock> } }).wakeLock;
+    if (!wl) return;
+    let lock: Lock | null = null;
+    let off = false;
+    const take = () => {
+      if (off || document.visibilityState !== "visible") return;
+      wl.request("screen")
+        .then((l) => (off ? void l.release() : (lock = l)))
+        .catch(() => {});
+    };
+    take();
+    // Le verrou est perdu quand la page est cachée : on le reprend au retour
+    document.addEventListener("visibilitychange", take);
+    return () => {
+      off = true;
+      document.removeEventListener("visibilitychange", take);
+      void lock?.release().catch(() => {});
+    };
+  }, [started, inProgress]);
+
   /* ───────── Caméra ───────── */
   const startCamera = useCallback(async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 320, height: 240, facingMode: "user" }, audio: false });
+      // 640×480 : assez de détails pour repérer un petit téléphone tenu au-dessus de l'écran
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
+        audio: false,
+      });
+      streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = stream;
+      // Caméra relancée : la vidéo déjà affichée reçoit le nouveau flux
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        void videoRef.current.play().catch(() => {});
+      }
       setCamState("on");
       stream.getVideoTracks()[0].addEventListener("ended", () => {
+        // Écran éteint ou page cachée : le téléphone coupe la caméra ; elle est relancée au retour (sans infraction)
+        if (document.visibilityState === "hidden") return;
         setCamState("denied");
         report("camera_lost");
       });
@@ -613,38 +648,76 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     }
   }, [report]);
 
+  // Retour sur la page après un écran éteint : caméra coupée par le téléphone → on la relance
   useEffect(() => {
-    if (videoRef.current && streamRef.current) videoRef.current.srcObject = streamRef.current;
-  }, [camState, started]);
-
-  useEffect(() => {
-    if (!started || !inProgress || !settings.camera || camState !== "on") return;
-    // Quelques captures seulement (4, à des moments imprévisibles) : chaque capture est un envoi
-    const left = data?.deadline_at ? new Date(data.deadline_at).getTime() - (Date.now() + offset.current) : 3600_000;
-    const span = Math.max(60_000, Math.min(left, 3 * 3600_000));
-    const times = [3000 + Math.random() * 30_000, ...Array.from({ length: 3 }, () => 30_000 + Math.random() * (span - 30_000))];
-    const snap = () => {
-      const v = videoRef.current;
-      if (!v || !v.videoWidth || finished.current) return;
-      const c = document.createElement("canvas");
-      c.width = 320;
-      c.height = Math.round((320 * v.videoHeight) / v.videoWidth);
-      c.getContext("2d")!.drawImage(v, 0, 0, c.width, c.height);
-      c.toBlob(
-        (b) => {
-          if (!b) return;
-          queueEvidence(attemptId, "snapshot", b);
-        },
-        "image/jpeg",
-        0.6
-      );
+    if (!started || !inProgress || !settings.camera) return;
+    const onVis = () => {
+      if (document.visibilityState !== "visible") return;
+      const t = streamRef.current?.getVideoTracks()[0];
+      if (!t || t.readyState === "ended") void startCamera();
     };
-    const timers = times.map((ms) => setTimeout(snap, ms));
-    return () => timers.forEach(clearTimeout);
-  }, [started, inProgress, settings.camera, camState, attemptId, data?.deadline_at]);
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [started, inProgress, settings.camera, startCamera]);
 
-  /* ───────── Surveillance IA (analyse sur l'appareil, rien n'est envoyé sauf la photo-preuve) ───────── */
+  // Une seule vidéo, toujours affichée (même réduite) et lancée explicitement :
+  // une vidéo cachée (display:none) est mise en pause par les navigateurs mobiles et l'IA verrait une image figée.
+  const attachVideo = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    if (el && streamRef.current) {
+      if (el.srcObject !== streamRef.current) el.srcObject = streamRef.current;
+      void el.play().catch(() => {});
+    }
+  }, []);
+
+  /** L'étudiant peut afficher ou masquer son visage (la surveillance continue dans les deux cas). */
+  const [selfView, setSelfView] = useState(() => {
+    try {
+      return localStorage.getItem("exam:self-view") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggleSelfView = () =>
+    setSelfView((v) => {
+      try {
+        localStorage.setItem("exam:self-view", v ? "0" : "1");
+      } catch {
+        /* ignore */
+      }
+      return !v;
+    });
+
+
+  /* ───────── Surveillance IA : analyse sur l'appareil ; seule une situation suspecte est photographiée,
+   *            et la photo reste sur l'appareil jusqu'au dépôt ───────── */
+  /* Tout le nécessaire de la surveillance IA (moteur + modèles, ~30 Mo, gardés ensuite en cache)
+   * est chargé dès l'ouverture de la page, AVANT le début du test : l'analyse démarre tout de suite. */
+  const [aiPrep, setAiPrep] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const needAi = !!settings.camera && !!settings.ai_proctoring && inProgress;
+  useEffect(() => {
+    if (!needAi) return;
+    let off = false;
+    setAiPrep((p) => (p === "ready" ? p : "loading"));
+    loadProctorModels()
+      .then(() => !off && setAiPrep("ready"))
+      .catch(() => !off && setAiPrep("error"));
+    return () => {
+      off = true;
+    };
+  }, [needAi]);
+
   const evidenceSent = useRef(0);
+  const lastTypedAt = useRef(0);
+  useEffect(() => {
+    const mark = () => (lastTypedAt.current = Date.now());
+    document.addEventListener("input", mark, true);
+    document.addEventListener("keydown", mark, true);
+    return () => {
+      document.removeEventListener("input", mark, true);
+      document.removeEventListener("keydown", mark, true);
+    };
+  }, []);
   const sendEvidence = useCallback(
     (flag: Flag) => {
       const v = videoRef.current;
@@ -667,33 +740,81 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     [attemptId]
   );
 
-  useAiProctor(
+  const aiStatus = useAiProctor(
     videoRef,
     started && inProgress && !!settings.camera && !!settings.ai_proctoring && camState === "on",
     (flag) => {
       if (finished.current) return;
-      report(flag.type, flag.detail); // journal (envoyé avec la copie de secours), non compté comme infraction
+      report(flag.type, flag.detail); // journal (envoyé avec le dépôt), non compté comme infraction
       sendEvidence(flag);
-      toast.warning(FLAG_LABEL[flag.type], "Alerte de surveillance enregistrée pour l'enseignant.");
+      warnCheat(flag.detail.camera_couverte ? "Caméra couverte" : FLAG_LABEL[flag.type], "Une photo a été enregistrée pour votre enseignant. Restez seul, face à la caméra, sans téléphone ni document.", violationsRef.current);
     },
-    (error) => report("ai_unavailable", { error })
+    (error) => report("ai_unavailable", { error }),
+    // En train d'écrire (frappe il y a moins de 4 s dans un champ) : regarder le clavier est normal
+    () => typing() && Date.now() - lastTypedAt.current < 4000
   );
 
-  useEffect(() => () => streamRef.current?.getTracks().forEach((t) => t.stop()), []);
+  useEffect(
+    () => () => {
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      micRef.current?.getTracks().forEach((t) => t.stop());
+    },
+    []
+  );
+
+  /* ───────── Micro : détection de parole (niveau sonore analysé sur l'appareil, rien n'est enregistré) ───────── */
+  const startMic = useCallback(async () => {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }, video: false });
+      micRef.current?.getTracks().forEach((t) => t.stop());
+      micRef.current = s;
+      setMic(s);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+  useVoiceDetector(mic, started && inProgress && !!settings.detect_voice, (f) => {
+    if (finished.current) return;
+    report("ai_voice", f.detail); // journal envoyé au dépôt ; non compté comme infraction
+    warnCheat("Parole détectée", "Vous parlez pendant le test. Le test se fait seul et en silence : c'est signalé à votre enseignant.", violationsRef.current);
+  });
+  // Retour après écran éteint : micro coupé par le téléphone → relancé
+  useEffect(() => {
+    if (!started || !inProgress || !settings.detect_voice) return;
+    const onVis = () => {
+      if (document.visibilityState !== "visible") return;
+      const t = micRef.current?.getAudioTracks()[0];
+      if (!t || t.readyState === "ended") void startMic();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [started, inProgress, settings.detect_voice, startMic]);
 
   const begin = async () => {
+    // Plein écran EN PREMIER : Safari ne l'accepte que tout de suite après le clic,
+    // pas après la demande d'accès à la caméra. Sur iPhone (pas de plein écran pour les pages), on passe.
+    if (settings.require_fullscreen && fsSupported() && !fsElement()) {
+      try {
+        await enterFullscreen();
+      } catch {
+        toast.error("Plein écran requis", "Votre navigateur a refusé le plein écran. Réessayez.");
+        return;
+      }
+    }
     if (settings.camera) {
       const ok = await startCamera();
       if (!ok) {
+        if (fsElement()) void exitFullscreen();
         toast.error("Caméra requise", "Autorisez l'accès à la caméra pour passer ce test.");
         return;
       }
     }
-    if (settings.require_fullscreen) {
-      try {
-        await document.documentElement.requestFullscreen();
-      } catch {
-        toast.error("Plein écran requis", "Votre navigateur a refusé le plein écran.");
+    if (settings.detect_voice && !micRef.current) {
+      const ok = await startMic();
+      if (!ok) {
+        if (fsElement()) void exitFullscreen();
+        toast.error("Micro requis", "Autorisez l'accès au micro pour passer ce test (aucun son n'est enregistré).");
         return;
       }
     }
@@ -828,73 +949,68 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
     return (
       <div className="min-h-screen bg-bg">
         <TopBar title={data.title} />
-        <main className="mx-auto max-w-3xl px-4 py-10">
-          <section className="card p-8 text-center">
-            <div className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-success-100 text-success-600 dark:bg-success-500/15 dark:text-success-400">
-              <CheckCircle2 className="h-7 w-7" />
-            </div>
-            <h1 className="mt-4 text-xl font-semibold">Copie déposée</h1>
-            <p className="mt-1 text-sm text-muted">
-              {data.submitted_at ? `Le ${fmtDateTime(data.submitted_at)}` : "Votre copie a bien été enregistrée."}
+        <main className="mx-auto max-w-3xl px-4 py-8 sm:py-12">
+          <section className="border-b border-line pb-8">
+            <p className="inline-flex items-center gap-1.5 text-sm font-medium text-success-600 dark:text-success-400">
+              <CheckCircle2 className="h-4 w-4" /> Copie déposée
+              {data.submitted_at && <span className="font-normal text-muted">· {fmtDateTime(data.submitted_at)}</span>}
             </p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight">{data.title}</h1>
             {data.submit_reason === "timeout" && <p className="mt-2 text-sm text-amber-600 dark:text-amber-400">Dépôt automatique : le temps imparti était écoulé.</p>}
             {data.submit_reason === "violations" && <p className="mt-2 text-sm text-red-600 dark:text-red-400">Dépôt automatique : trop d&apos;infractions aux règles du test.</p>}
 
             {data.results_visible && data.score !== null ? (
-              <div className="mx-auto mt-8 max-w-xs">
-                <div className="text-5xl font-semibold tabular">
+              <div className="mt-6 flex flex-wrap items-end gap-x-6 gap-y-3">
+                <div className={cn("text-5xl font-semibold tabular", pct != null && (pct >= 50 ? "text-success-600 dark:text-success-400" : "text-red-600 dark:text-red-400"))}>
                   {fmtScore(data.score)}
                   <span className="text-xl font-normal text-muted"> / {fmtScore(data.max_score)}</span>
                 </div>
-                {pct != null && (
-                  <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-hover">
-                    <div className={cn("h-full rounded-full", pct >= 50 ? "bg-success-500" : "bg-red-500")} style={{ width: `${Math.min(100, pct)}%` }} />
-                  </div>
-                )}
-                {data.status === "pending_review" && <p className="mt-3 text-xs text-amber-600 dark:text-amber-400">Note provisoire : des questions ouvertes restent à corriger.</p>}
+                {data.status === "pending_review" && <p className="w-full text-xs text-amber-600 dark:text-amber-400">Note provisoire : des questions ouvertes restent à corriger.</p>}
               </div>
             ) : (
-              <p className="mx-auto mt-6 max-w-sm rounded-xl bg-subtle px-4 py-3 text-sm text-muted">
+              <p className="mt-4 text-sm text-muted">
                 {data.status === "pending_review"
-                  ? "Votre copie contient des questions corrigées par l'enseignant. La note sera publiée après correction."
+                  ? "Certaines questions sont corrigées par l'enseignant. La note sera publiée après correction."
                   : "Votre note sera communiquée ultérieurement."}
               </p>
             )}
 
-            <div className="mt-8 flex flex-wrap justify-center gap-2">
+            <div className="mt-6 flex flex-wrap gap-2">
               <Button variant="outline" onClick={() => leave("/student/exams")} icon={<ArrowLeft className="h-4 w-4" />}>
                 Mes tests
               </Button>
-              <Button variant="primary" onClick={() => leave(backHref)}>
+              <Button variant="ghost" onClick={() => leave(backHref)}>
                 Détails du test
               </Button>
             </div>
           </section>
 
-          {data.results_visible && (
-            <section className="mt-6">
-              <h2 className="mb-3 text-sm font-semibold text-muted">Correction</h2>
-              <div className="card divide-y divide-line overflow-hidden">
-                {questions.map((q, i) => (
-                  <div key={q.id} className="p-5">
-                    <div className="mb-3 flex items-start gap-3">
-                      <span className="mt-0.5 grid h-6 min-w-6 shrink-0 place-items-center rounded-md bg-hover px-1 text-xs font-semibold text-muted tabular">{i + 1}</span>
-                      <p className="flex-1 whitespace-pre-wrap font-medium">{q.prompt}</p>
-                      <span className="shrink-0 text-sm tabular">
-                        <b>{q.points_awarded != null ? fmtScore(q.points_awarded) : "…"}</b>
-                        <span className="text-muted"> / {fmtScore(q.points)}</span>
+          <section className="pt-8">
+            <h2 className="text-sm font-semibold">Surveillance du test</h2>
+            {!data.incidents?.length ? (
+              <p className="mt-3 flex items-center gap-2 text-sm text-success-600 dark:text-success-400">
+                <ShieldCheck className="h-4 w-4 shrink-0" /> Aucune tentative de triche enregistrée.
+              </p>
+            ) : (
+              <>
+                <p className="mt-1 text-sm text-muted">
+                  {data.incidents.length} tentative(s) enregistrée(s) et transmise(s) à votre enseignant :
+                </p>
+                <ol className="mt-3 divide-y divide-line border-y border-line">
+                  {data.incidents.map((e, k) => (
+                    <li key={k} className="flex items-start gap-3 py-2.5 text-sm">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+                      <span className="min-w-0 flex-1">
+                        <span className="font-medium">{incidentLabel(e.type, e.detail)}</span>
+                        {typeof e.detail?.duree_s === "number" && <span className="text-muted"> · {e.detail.duree_s} s</span>}
                       </span>
-                    </div>
-                    <div className="pl-9">
-                      <AnswerView q={q} />
-                      {q.feedback && <p className="mt-3 rounded-lg bg-accent-soft px-3 py-2 text-sm text-accent">{q.feedback}</p>}
-                      {q.explanation && <p className="mt-2 text-sm text-muted">{q.explanation}</p>}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
+                      <span className="shrink-0 text-xs text-muted tabular">{new Date(e.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}</span>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
+          </section>
         </main>
       </div>
     );
@@ -917,7 +1033,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
           <p className="text-sm text-muted">Bonjour {studentName.split(" ").slice(-1)[0] || studentName},</p>
           <h1 className="mt-1 text-2xl font-semibold tracking-tight">{data.title}</h1>
 
-          <dl className="mt-6 grid grid-cols-3 divide-x divide-line rounded-2xl border border-line bg-surface">
+          <dl className="mt-6 grid grid-cols-3 divide-x divide-line border-y border-line">
             <Stat label="Questions" value={String(questions.length)} />
             <Stat label="Points" value={fmtScore(data.max_score)} />
             <Stat
@@ -978,16 +1094,33 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
             </section>
           )}
 
+          {needAi && (
+            <p
+              className={cn(
+                "mt-8 flex items-center gap-2 text-sm",
+                aiPrep === "ready" ? "text-success-600 dark:text-success-400" : aiPrep === "error" ? "text-amber-600 dark:text-amber-400" : "text-muted"
+              )}
+            >
+              {aiPrep === "ready" ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : aiPrep === "error" ? <AlertTriangle className="h-4 w-4 shrink-0" /> : <Loader2 className="h-4 w-4 shrink-0 animate-spin" />}
+              {aiPrep === "ready"
+                ? "Surveillance prête"
+                : aiPrep === "error"
+                  ? "La surveillance IA n'a pas pu se charger sur cet appareil. Vérifiez la connexion puis rechargez la page."
+                  : "Préparation de la surveillance… (la première fois peut prendre quelques secondes)"}
+            </p>
+          )}
+
           <Button
             variant="primary"
             size="lg"
-            className="mt-10 w-full"
+            className={cn("w-full", needAi ? "mt-4" : "mt-10")}
             onClick={begin}
+            disabled={needAi && aiPrep === "loading"}
             icon={settings.require_fullscreen ? <Maximize className="h-4 w-4" /> : <Play className="h-4 w-4" />}
           >
-            {answeredCount ? "Reprendre le test" : "Commencer le test"}
+            {needAi && aiPrep === "loading" ? "Préparation…" : answeredCount ? "Reprendre le test" : "Commencer le test"}
           </Button>
-          <p className="mt-3 text-center text-xs text-faint">Vos réponses sont enregistrées automatiquement au fil de l&apos;eau.</p>
+          <p className="mt-3 text-center text-xs text-faint">Vos réponses sont gardées sur cet appareil et envoyées au dépôt de la copie.</p>
         </main>
       </div>
     );
@@ -1006,23 +1139,9 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
           <div className="min-w-0 flex-1">
             <div className="truncate text-sm font-semibold">{data.title}</div>
             <div className="flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-xs text-muted [&>span]:truncate">
-              {saveState === "saving" ? (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin" /> Enregistrement…
-                </>
-              ) : saveState === "error" || !online ? (
-                <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
-                  <CloudOff className="h-3 w-3 shrink-0" /> <span className="truncate">Réponses gardées sur l’appareil</span>
-                </span>
-              ) : saveState === "saved" ? (
-                <span className="inline-flex items-center gap-1 text-success-600 dark:text-success-400">
-                  <Check className="h-3 w-3" /> Copie de secours envoyée
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1">
-                  <Check className="h-3 w-3" /> Enregistré sur l’appareil
-                </span>
-              )}
+              <span className="inline-flex items-center gap-1">
+                <Check className="h-3 w-3 shrink-0" /> <span className="truncate">Réponses gardées sur cet appareil</span>
+              </span>
             </div>
           </div>
 
@@ -1060,17 +1179,14 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       </header>
 
       {/* Connexion perdue : rien n'est perdu, tout est gardé sur l'appareil */}
-      {(!online || saveState === "error") && !queuedSubmit && (
+      {!online && !queuedSubmit && (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <div className="mx-auto flex max-w-6xl items-center gap-2">
             <WifiOff className="h-4 w-4 shrink-0" />
             <span>
-              <b>Connexion perdue.</b> Continuez normalement : vos réponses sont gardées sur cet appareil et partiront automatiquement dès le retour du réseau.
-              Ne fermez pas cette page.
+              <b>Connexion perdue.</b> Continuez normalement : vos réponses sont gardées sur cet appareil. Il faudra du réseau seulement pour
+              déposer la copie. Ne fermez pas cette page.
             </span>
-            <button onClick={() => backup()} className="ml-auto shrink-0 font-medium underline-offset-2 hover:underline">
-              Réessayer
-            </button>
           </div>
         </div>
       )}
@@ -1078,7 +1194,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       {net === "weak" && (
         <div className="border-b border-amber-200 bg-amber-50/70 px-4 py-1.5 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
           <div className="mx-auto flex max-w-6xl items-center gap-2">
-            <Wifi className="h-3.5 w-3.5 shrink-0" /> Connexion faible : vos réponses restent sur l&apos;appareil et partiront dès que possible.
+            <Wifi className="h-3.5 w-3.5 shrink-0" /> Connexion faible : pas de souci, vos réponses restent sur l&apos;appareil jusqu&apos;au dépôt.
           </div>
         </div>
       )}
@@ -1118,24 +1234,6 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
               </div>
             </div>
 
-            {settings.camera && (
-              <div>
-                <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-muted">
-                  <span className={cn("h-1.5 w-1.5 rounded-full", camState === "on" ? "animate-pulse bg-red-500" : "bg-slate-400")} />
-                  Caméra {camState === "on" ? "active" : "inactive"}
-                </p>
-                <div className="aspect-[4/3] overflow-hidden rounded-xl bg-navy-950">
-                  {camState === "on" ? (
-                    <video ref={videoRef} autoPlay muted playsInline className="h-full w-full -scale-x-100 object-cover" />
-                  ) : (
-                    <div className="grid h-full place-items-center text-red-400">
-                      <CameraOff className="h-6 w-6" />
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
             {data.attachments.length > 0 && (
               <div>
                 <p className="mb-2 text-xs font-medium text-muted">Documents</p>
@@ -1145,14 +1243,15 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
           </div>
         </aside>
 
-        <main className="min-w-0 space-y-5">
+        <main className="min-w-0">
+          <div className="divide-y divide-line">
           {visibleQs.map((q) => {
             const i = questions.indexOf(q);
             return (
-              <section key={q.id} id={`q-${q.id}`} className="card scroll-mt-28 p-4 sm:p-7">
-                <div className="flex items-center justify-between gap-4">
-                  <span className="text-xs font-medium text-muted">
-                    Question {i + 1} <span className="text-faint">/ {questions.length}</span>
+              <section key={q.id} id={`q-${q.id}`} className="scroll-mt-28 py-8 first:pt-0 sm:py-10 sm:first:pt-2">
+                <div className="flex items-baseline justify-between gap-4">
+                  <span className="text-sm font-semibold text-accent">
+                    Question {i + 1} <span className="font-normal text-faint">sur {questions.length}</span>
                     {q.required && <span className="ml-1 text-red-500">*</span>}
                   </span>
                   <span className="text-xs text-muted tabular">
@@ -1175,7 +1274,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
                     </div>
                   </div>
                 )}
-                <p className="mt-2 whitespace-pre-wrap text-[17px] font-medium leading-relaxed">{q.prompt}</p>
+                <p className="mt-2 whitespace-pre-wrap text-lg font-medium leading-relaxed">{q.prompt}</p>
                 <QuestionAttachment q={q} />
                 <div className="mt-5">
                   <AnswerInput q={q} value={answers[q.id]} fileName={files[q.id]} onChange={(v) => setAnswer(q.id, v)} attemptId={attemptId} onFile={(n) => setFiles((f) => ({ ...f, [q.id]: n }))} />
@@ -1183,9 +1282,10 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
               </section>
             );
           })}
+          </div>
 
           {perPage ? (
-            <div className="space-y-2">
+            <div className="space-y-2 border-t border-line pt-5">
             <div className="flex items-center justify-between gap-3">
               {lockBack ? (
                 <span />
@@ -1209,7 +1309,7 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
             )}
             </div>
           ) : (
-            <div className="flex flex-col items-center gap-2 py-6">
+            <div className="flex flex-col items-center gap-2 border-t border-line py-8">
               <Button variant="success" size="lg" onClick={() => setConfirmOpen(true)} icon={<Send className="h-4 w-4" />}>
                 Terminer et déposer
               </Button>
@@ -1239,13 +1339,43 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
         </div>
       )}
 
+      {settings.camera && camState !== "off" && (
+        <SelfView attach={attachVideo} camOn={camState === "on"} show={selfView} onToggle={toggleSelfView} ai={settings.ai_proctoring ? aiStatus : null} />
+      )}
+
+      {/* Tentative de triche : cadre rouge autour de l'écran + fenêtre d'avertissement */}
+      {flash && <div aria-hidden className="pointer-events-none fixed inset-0 z-[180] animate-pulse border-[6px] border-red-600 shadow-[inset_0_0_40px_rgba(220,38,38,0.45)]" />}
+      {cheatAlert && (
+        <div role="alertdialog" aria-modal className="fixed inset-0 z-[190] grid place-items-center bg-black/50 p-4">
+          <div className="w-full max-w-sm overflow-hidden rounded-2xl border-2 border-red-600 bg-surface shadow-2xl">
+            <div className="flex items-center gap-3 bg-red-600 px-5 py-3 text-white">
+              <AlertTriangle className="h-5 w-5 shrink-0" />
+              <p className="font-semibold">Tentative de triche détectée</p>
+            </div>
+            <div className="px-5 py-4">
+              <p className="font-medium">{cheatAlert.title}</p>
+              <p className="mt-1 text-sm text-muted">{cheatAlert.body}</p>
+              {cheatAlert.n > 0 && (
+                <p className="mt-3 text-xs font-medium text-red-600 dark:text-red-400">
+                  Infractions : {cheatAlert.n}
+                  {settings.max_violations ? ` / ${settings.max_violations}` : ""}
+                </p>
+              )}
+              <Button variant="danger" className="mt-4 w-full" onClick={() => setCheatAlert(null)}>
+                J&apos;ai compris, je reprends le test
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {fsLost && settings.require_fullscreen && (
         <div className="fixed inset-0 z-[200] grid place-items-center bg-navy-950/95 p-6 text-center text-white">
           <div>
             <Maximize className="mx-auto h-10 w-10" />
             <p className="mt-4 text-xl font-semibold">Plein écran requis</p>
             <p className="mt-1 text-sm text-white/70">La sortie du plein écran a été enregistrée. Revenez en plein écran pour continuer.</p>
-            <Button variant="accent" className="mt-6" onClick={() => document.documentElement.requestFullscreen().catch(() => {})}>
+            <Button variant="accent" className="mt-6" onClick={() => void enterFullscreen().catch(() => {})}>
               Revenir en plein écran
             </Button>
           </div>
@@ -1279,6 +1409,86 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
         )}
       </Modal>
     </div>
+  );
+}
+
+/**
+ * Caméra de l'étudiant, sur ordinateur comme sur mobile.
+ * « Voir mon visage » : petite vignette en miroir, qu'on peut changer de coin ou réduire.
+ * Réduite, la vidéo reste dans la page (1 px) : la surveillance continue, seule l'image est masquée.
+ */
+function SelfView({
+  attach,
+  camOn,
+  show,
+  onToggle,
+  ai,
+}: {
+  attach: (el: HTMLVideoElement | null) => void;
+  camOn: boolean;
+  show: boolean;
+  onToggle: () => void;
+  ai: AiStatus | null;
+}) {
+  const [left, setLeft] = useState(false);
+  const aiLabel = ai === "active" ? "IA active" : ai === "loading" ? "IA…" : ai === "unavailable" ? "IA indisponible" : null;
+  return (
+    <div className={cn("fixed bottom-3 z-[60] print:hidden sm:bottom-4", left ? "left-3 sm:left-4" : "right-3 sm:right-4")}>
+      {show ? (
+        <div className="relative w-28 overflow-hidden rounded-xl bg-navy-950 shadow-lg ring-2 ring-white/80 dark:ring-white/20 sm:w-44">
+          <div className="aspect-[4/3]">
+            {camOn ? (
+              <video ref={attach} muted playsInline autoPlay onClick={() => setLeft((x) => !x)} className="h-full w-full -scale-x-100 cursor-pointer object-cover" title="Changer de coin" />
+            ) : (
+              <div className="grid h-full place-items-center text-red-400">
+                <CameraOff className="h-6 w-6" />
+              </div>
+            )}
+          </div>
+          <div className="absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/60 to-transparent px-1.5 pb-3 pt-1 text-[10px] font-medium text-white">
+            <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", camOn ? "animate-pulse bg-red-500" : "bg-slate-400")} />
+            <span className="truncate">{camOn ? aiLabel ?? "Caméra" : "Caméra coupée"}</span>
+            <button onClick={onToggle} className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded bg-black/40 hover:bg-black/60" title="Masquer mon visage" aria-label="Masquer mon visage">
+              <EyeOff className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          onClick={onToggle}
+          className="flex h-9 items-center gap-1.5 rounded-full bg-navy-950 pl-2.5 pr-3 text-xs font-medium text-white shadow-lg ring-2 ring-white/80 dark:ring-white/20"
+          title="Voir mon visage"
+        >
+          <span className={cn("h-2 w-2 rounded-full", camOn ? "animate-pulse bg-red-500" : "bg-slate-400")} />
+          <Eye className="h-3.5 w-3.5" /> Voir mon visage
+          {/* Vidéo réduite mais présente : la surveillance continue */}
+          {camOn && <video ref={attach} muted playsInline autoPlay aria-hidden className="pointer-events-none h-px w-px opacity-[0.01]" />}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Libellé d'une tentative de triche (infraction ou alerte de la surveillance IA) */
+function incidentLabel(type: string, detail?: Record<string, unknown> | null) {
+  if (type === "ai_no_face" && detail?.camera_couverte) return "Caméra couverte";
+  if (type === "tab_switch") return "Test quitté (autre application, onglet ou écran éteint)";
+  if (type === "ai_voice") return `Parole détectée${typeof detail?.parole_s === "number" ? ` (${detail.parole_s} s en ${detail.fenetre_s ?? 15} s)` : ""}`;
+  return VIOLATION_LABEL[type] ?? (FLAG_LABEL as Record<string, string>)[type] ?? type;
+}
+
+/** Rond (choix unique) ou case (choix multiples) */
+function Mark({ on, multi }: { on: boolean; multi: boolean }) {
+  return (
+    <span
+      className={cn(
+        "grid h-5 w-5 shrink-0 place-items-center border-2 transition",
+        multi ? "rounded" : "rounded-full",
+        on ? "border-brand-600 bg-brand-600 text-white" : "border-line-strong bg-surface"
+      )}
+    >
+      {on && (multi ? <Check className="h-3.5 w-3.5" /> : <span className="h-2 w-2 rounded-full bg-white" />)}
+    </span>
   );
 }
 
@@ -1352,8 +1562,8 @@ function AnswerInput({
     const sel = multi ? new Set((value as string[]) || []) : new Set(value ? [String(value)] : []);
     const hasImages = q.options.some((o) => o.image_url);
     return (
-      <div className={cn("grid gap-2", (q.type === "true_false" || hasImages) && "sm:grid-cols-2")}>
-        {multi && <p className="mb-1 text-xs text-muted sm:col-span-2">Plusieurs réponses possibles</p>}
+      <div className={cn(hasImages ? "grid gap-3 sm:grid-cols-2" : "-mx-3 flex flex-col")}>
+        {multi && <p className={cn("mb-1 text-xs text-muted", hasImages ? "sm:col-span-2" : "px-3")}>Plusieurs réponses possibles</p>}
         {q.options.map((o, i) => {
           const on = sel.has(o.id);
           return (
@@ -1366,27 +1576,30 @@ function AnswerInput({
                   onChange([...n]);
                 } else onChange(on ? null : o.id);
               }}
+              role={multi ? "checkbox" : "radio"}
+              aria-checked={on}
               className={cn(
-                "flex w-full gap-3 rounded-xl border px-4 py-3.5 text-left text-[15px] transition", hasImages ? "items-start" : "items-center",
-                on ? "border-brand-500 bg-accent-soft ring-1 ring-brand-500" : "border-line hover:border-brand-300 hover:bg-subtle"
+                "flex w-full gap-3 text-left text-[15px] transition",
+                hasImages
+                  ? cn("flex-col rounded-xl p-2", on ? "bg-accent-soft ring-2 ring-brand-500" : "ring-1 ring-line hover:ring-brand-300")
+                  : cn("items-center rounded-lg px-3 py-3", on ? "bg-accent-soft font-medium" : "hover:bg-subtle")
               )}
             >
-              <span
-                className={cn(
-                  "grid h-7 w-7 shrink-0 place-items-center border text-xs font-semibold transition",
-                  multi ? "rounded-md" : "rounded-lg",
-                  on ? "border-brand-600 bg-brand-600 text-white" : "border-line-strong bg-surface text-muted"
-                )}
-              >
-                {on ? <Check className="h-4 w-4" /> : q.type === "true_false" ? (i === 0 ? "V" : "F") : String.fromCharCode(65 + i)}
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-2">
-                {o.image_url && (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={o.image_url} alt={o.label || `Choix ${String.fromCharCode(65 + i)}`} loading="lazy" className="max-h-52 w-full rounded-lg bg-white object-contain" />
-                )}
-                {o.label && <span className="break-words">{o.label}</span>}
-              </span>
+              {!hasImages && <Mark on={on} multi={multi} />}
+              {hasImages ? (
+                <>
+                  {o.image_url ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={o.image_url} alt={o.label || `Choix ${String.fromCharCode(65 + i)}`} loading="lazy" className="max-h-52 w-full rounded-lg bg-white object-contain" />
+                  ) : null}
+                  <span className="flex items-center gap-2.5 px-1 pb-1">
+                    <Mark on={on} multi={multi} />
+                    <span className="min-w-0 break-words">{o.label || `Choix ${String.fromCharCode(65 + i)}`}</span>
+                  </span>
+                </>
+              ) : (
+                <span className="min-w-0 flex-1 break-words">{o.label}</span>
+              )}
             </button>
           );
         })}

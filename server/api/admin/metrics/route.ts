@@ -25,8 +25,6 @@ export const GET = route(async () => {
   const att = await sql`
     select
       (count(*) filter (where status = 'in_progress'))::int as in_progress,
-      (count(*) filter (where status = 'in_progress' and last_sync_at > now() - interval '5 minutes'))::int as synced_recently,
-      (count(*) filter (where status = 'in_progress' and coalesce(last_sync_at, started_at) < now() - interval '6 minutes'))::int as silent,
       (count(*) filter (where submitted_at > now() - interval '1 minute'))::int as submitted_1m,
       (count(*) filter (where submitted_at > now() - interval '5 minutes'))::int as submitted_5m,
       (count(*) filter (where late_seconds > 0))::int as late,

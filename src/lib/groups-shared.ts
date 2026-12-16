@@ -18,7 +18,15 @@ export interface SplitOptions {
   remainder: GroupRemainder;
 }
 
-export const ROLE_LABEL = { leader: "Chef", deputy: "Sous-chef", secretary: "Secrétaire" } as const;
+export const ROLE_LABEL = { leader: "Chef de groupe", secretary: "Secrétaire 1", secretary2: "Secrétaire 2" } as const;
+/** Choix proposés à l'étudiant qui rejoint un groupe */
+export const JOIN_ROLES = [
+  { value: "leader", label: "Chef de groupe" },
+  { value: "secretary", label: "Secrétaire 1" },
+  { value: "secretary2", label: "Secrétaire 2" },
+  { value: "member", label: "Membre simple" },
+] as const;
+export type JoinRole = (typeof JOIN_ROLES)[number]["value"];
 export type GroupRole = keyof typeof ROLE_LABEL;
 
 /** Modèles de nom proposés. */

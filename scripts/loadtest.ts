@@ -3,7 +3,7 @@
  *   npm run loadtest -- --students 600            (crée un faux test, tout est supprimé à la fin)
  *   npm run loadtest -- --exam <ID> --students 600  (utilise un test existant)
  *   npm run loadtest:cleanup                      (supprime les faux comptes restants)
- * Options : --url --ramp 30 --duration 120 --sync 30 --submit-spread 10 --keep
+ * Options : --url --ramp 30 --duration 120 --submit-spread 10 --keep
  *   --prelogin --login-ramp 120   étudiants déjà connectés : connexions étalées AVANT l'examen (non comptées dans l'examen)
  *   --jitter 800                  latence réseau de chaque étudiant : 0 à 800 ms en plus avant chaque requête
  */
@@ -36,7 +36,6 @@ async function main() {
     students: Number(opt("students", "600")),
     ramp: Number(opt("ramp", "30")),
     duration: Number(opt("duration", "120")),
-    sync: Number(opt("sync", "30")),
     spread: Number(opt("submit-spread", "10")),
     baseUrl: url,
     exam: opt("exam", "") || undefined,

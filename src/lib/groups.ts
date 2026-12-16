@@ -12,7 +12,7 @@ export type MyRole = GroupRole | "member" | null;
 /** Contexte d'accès à un groupe : qui est l'utilisateur pour ce groupe ? */
 export async function groupAccess(user: SessionUser, groupId: string) {
   const [g] = await sql`
-    select g.*, gp.title as grouping_title, gp.course_id, gp.is_published, c.code as course_code, c.name as course_name, c.color as course_color
+    select g.*, gp.title as grouping_title, gp.course_id, gp.is_published, gp.mode as grouping_mode, gp.group_size, c.code as course_code, c.name as course_name, c.color as course_color
     from work_groups g
     join work_groupings gp on gp.id = g.grouping_id
     join courses c on c.id = gp.course_id
@@ -21,8 +21,8 @@ export async function groupAccess(user: SessionUser, groupId: string) {
   const manager = await canManageCourse(user, g.course_id as string);
   let role: MyRole = null;
   if (g.leader_id === user.id) role = "leader";
-  else if (g.deputy_id === user.id) role = "deputy";
   else if (g.secretary_id === user.id) role = "secretary";
+  else if (g.secretary2_id === user.id) role = "secretary2";
   else {
     const m = await sql`select 1 from work_group_members where group_id = ${groupId} and student_id = ${user.id}`;
     if (m.length) role = "member";
@@ -32,12 +32,9 @@ export async function groupAccess(user: SessionUser, groupId: string) {
     group: g,
     manager,
     role,
-    /** Chef, sous-chef, secrétaire (et enseignant) : peuvent laisser un mot. */
-    canPost: manager || role === "leader" || role === "deputy" || role === "secretary",
-    /** Convocation des rencontres : chef (et sous-chef) ou enseignant. */
-    canMeet: manager || role === "leader" || role === "deputy",
-    /** Appel (cocher la présence) : chef, sous-chef ou enseignant. */
-    canCall: manager || role === "leader" || role === "deputy",
+    /** Bureau (chef, secrétaires 1 et 2) et enseignant : mots aux membres et rendez-vous. */
+    canPost: manager || role === "leader" || role === "secretary" || role === "secretary2",
+    canMeet: manager || role === "leader" || role === "secretary" || role === "secretary2",
   };
 }
 
@@ -52,23 +49,25 @@ export async function groupingForManager(user: SessionUser, groupingId: string) 
 }
 
 /**
- * Remet les rôles en cohérence après un changement de membres :
- * le chef est obligatoire (premier membre par défaut), les autres rôles doivent être membres.
+ * Remet les rôles en cohérence après un changement de membres : chaque rôle doit être tenu par un membre.
+ * Répartition automatique : le chef est obligatoire (premier membre par défaut).
+ * Groupes en libre choix : le chef peut rester vide (un étudiant le choisira en rejoignant).
  */
 export async function fixRoles(groupIds: string[]) {
   const ids = Array.from(new Set(groupIds.filter(Boolean)));
   if (!ids.length) return;
-  // 1. Chef : reste s'il est encore membre, sinon le premier membre
+  // 1. Chef : reste s'il est encore membre, sinon le premier membre (répartition automatique seulement)
   await sql`
     update work_groups g set leader_id = coalesce(
       (select m.student_id from work_group_members m where m.group_id = g.id and m.student_id = g.leader_id),
-      (select m.student_id from work_group_members m where m.group_id = g.id order by m.position, m.student_id limit 1)
+      case when (select mode from work_groupings where id = g.grouping_id) = 'auto'
+        then (select m.student_id from work_group_members m where m.group_id = g.id order by m.position, m.student_id limit 1) end
     )
     where g.id in ${sql(ids)}`;
-  // 2. Sous-chef et secrétaire : doivent être membres et différents du chef
+  // 2. Secrétaires : doivent être membres et différents du chef
   await sql`
     update work_groups g set
-      deputy_id = (select m.student_id from work_group_members m where m.group_id = g.id and m.student_id = g.deputy_id and m.student_id is distinct from g.leader_id),
+      secretary2_id = (select m.student_id from work_group_members m where m.group_id = g.id and m.student_id = g.secretary2_id and m.student_id is distinct from g.leader_id),
       secretary_id = (select m.student_id from work_group_members m where m.group_id = g.id and m.student_id = g.secretary_id and m.student_id is distinct from g.leader_id)
     where g.id in ${sql(ids)}`;
 }

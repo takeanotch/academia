@@ -4,7 +4,7 @@
  * au premier accès à la base : aucune action manuelle dans Supabase.
  * Toutes les instructions sont idempotentes (if not exists / or replace).
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 14;
 
 export const SCHEMA_SQL = /* sql */ `
 -- ═══════════════════════ Fonctions utilitaires ═══════════════════════
@@ -235,11 +235,11 @@ create table if not exists exams (
   ends_at timestamptz,
   duration_minutes int check (duration_minutes is null or duration_minutes > 0),
   max_attempts int not null default 1 check (max_attempts > 0),
-  shuffle_questions boolean not null default false,
-  shuffle_options boolean not null default false,
+  shuffle_questions boolean not null default true,
+  shuffle_options boolean not null default true,
   partial_credit boolean not null default false,
   show_results text not null default 'immediate' check (show_results in ('immediate','after_close','never')),
-  show_correct_answers boolean not null default false,
+  show_correct_answers boolean not null default true,
   settings jsonb not null default '{}'::jsonb,
   assessment_id uuid references assessments(id) on delete set null,
   created_by uuid references users(id) on delete set null,
@@ -493,7 +493,6 @@ create table if not exists work_groups (
   name text not null,
   position int not null default 0,
   leader_id uuid references users(id) on delete set null,
-  deputy_id uuid references users(id) on delete set null,
   secretary_id uuid references users(id) on delete set null,
   created_at timestamptz not null default now()
 );
@@ -535,20 +534,11 @@ create table if not exists work_group_meetings (
 );
 create index if not exists work_group_meetings_idx on work_group_meetings (group_id, starts_at);
 
-create table if not exists work_group_attendance (
-  meeting_id uuid not null references work_group_meetings(id) on delete cascade,
-  student_id uuid not null references users(id) on delete cascade,
-  rsvp text check (rsvp in ('yes','no','maybe')),
-  present boolean,
-  updated_at timestamptz not null default now(),
-  primary key (meeting_id, student_id)
-);
 
 -- ═══════════════════════ Tests « d'abord dans le navigateur » (v8) ═══════════════════════
 -- La copie complète arrive au dépôt ; si elle arrive après l'heure limite, elle est acceptée et marquée en retard.
 alter table exam_attempts add column if not exists late_seconds int;
 alter table exam_attempts add column if not exists client_copy_at timestamptz;
-alter table exam_attempts add column if not exists last_sync_at timestamptz;
 
 -- ═══════════════════════ Plusieurs cotations par évaluation (v9) ═══════════════════════
 -- Sans cotation : une seule cote (comportement par défaut). Avec cotations : la cote de l'évaluation
@@ -609,6 +599,37 @@ create table if not exists push_subscriptions (
 );
 create index if not exists push_subscriptions_user_idx on push_subscriptions (user_id);
 
+-- ═══════════════════════ v13 : groupes en libre choix, test gardé dans le navigateur ═══════════════════════
+-- Groupements « self » : l'enseignant crée des groupes vides, les étudiants s'inscrivent eux-mêmes
+alter table work_groupings add column if not exists mode text not null default 'auto';
+do $$ begin
+  alter table work_groupings add constraint work_groupings_mode_chk check (mode in ('auto','self'));
+exception when duplicate_object then null; end $$;
+-- Rôles : chef, secrétaire 1 (secretary_id), secrétaire 2 (le sous-chef devient secrétaire 2)
+alter table work_groups add column if not exists secretary2_id uuid references users(id) on delete set null;
+do $$ begin
+  if exists (select 1 from information_schema.columns where table_name = 'work_groups' and column_name = 'deputy_id') then
+    update work_groups set secretary2_id = deputy_id where secretary2_id is null and deputy_id is not null;
+    alter table work_groups drop column deputy_id;
+  end if;
+end $$;
+-- Un étudiant peut changer de groupe une seule fois
+alter table work_group_members add column if not exists changes int not null default 0;
+-- Présences des rencontres : supprimées
+drop table if exists work_group_attendance;
+-- Documents partagés dans un groupe
+alter table documents add column if not exists group_id uuid references work_groups(id) on delete cascade;
+create index if not exists documents_group_idx on documents (group_id);
+-- Le test reste dans le navigateur jusqu'au dépôt : plus de copies de secours périodiques
+alter table exam_attempts drop column if exists last_sync_at;
+-- Correction visible par défaut (bonne réponse en vert, explications)
+alter table exams alter column show_correct_answers set default true;
+
+-- ═══════════════════════ v14 : mélange par défaut ═══════════════════════
+-- Nouveaux tests : questions et choix mélangés par défaut (chaque étudiant a son propre ordre)
+alter table exams alter column shuffle_questions set default true;
+alter table exams alter column shuffle_options set default true;
+
 -- ═══════════════════════ Sécurité : RLS ═══════════════════════
 -- L'app se connecte avec le rôle propriétaire (bypass RLS). On active RLS
 -- sans aucune policy pour que la clé "anon" publique ne puisse RIEN lire
@@ -620,7 +641,7 @@ begin
     'enrollments','grade_categories','assessments','grades','grade_history','exams','exam_questions','exam_attempts',
     'exam_answers','attempt_events','forms','form_fields','form_responses','documents','events','notifications','activity_log',
     'app_access','app_state','work_groupings','work_groups','work_group_members','work_group_messages',
-    'work_group_meetings','work_group_attendance','assessment_criteria','grade_parts','course_weights','push_subscriptions']
+    'work_group_meetings','assessment_criteria','grade_parts','course_weights','push_subscriptions']
   loop
     execute format('alter table %I enable row level security', t);
   end loop;

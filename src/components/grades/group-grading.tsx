@@ -16,7 +16,7 @@ import { ScoreTip, blockScoreTyping, useBlockTip } from "@/components/grades/war
 import { cn, fmtScore, normalize, pct, scoreTone } from "@/lib/utils";
 
 type Member = { id: string; full_name: string; matricule: string | null; avatar_url: string | null };
-type Group = { id: string; name: string; leader_id: string | null; deputy_id: string | null; secretary_id: string | null; members: Member[] };
+type Group = { id: string; name: string; leader_id: string | null; secretary2_id: string | null; secretary_id: string | null; members: Member[] };
 type GroupingDetail = { grouping: { id: string; title: string }; groups: Group[] };
 type GroupingRow = { id: string; title: string; groups: number; students: number; evaluations: number };
 export type CellGrade = { score: number | null; is_absent: boolean };

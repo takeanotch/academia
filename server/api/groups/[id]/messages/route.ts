@@ -3,10 +3,10 @@ import { route, body, forbidden, notFound, searchParams, uuid } from "@/lib/api"
 import { sql } from "@/lib/db";
 import { emitGroups, groupAccess, notifyMany } from "@/lib/groups";
 
-/** Mot du bureau (chef, sous-chef, secrétaire ou enseignant) à tous les membres. */
+/** Mot du bureau (chef, secrétaires ou enseignant) à tous les membres. */
 export const POST = route(async (req, { user, params }) => {
   const a = await groupAccess(user, params.id);
-  if (!a.canPost) throw forbidden("Seuls le chef, le sous-chef et le secrétaire peuvent laisser un mot");
+  if (!a.canPost) throw forbidden("Seuls le chef et les secrétaires peuvent laisser un mot");
   const { body: text } = await body(req, z.object({ body: z.string().trim().min(1).max(2000) }));
   const g = a.group;
   const [m] = await sql`insert into work_group_messages (group_id, author_id, body) values (${g.id}, ${user.id}, ${text}) returning id, created_at`;

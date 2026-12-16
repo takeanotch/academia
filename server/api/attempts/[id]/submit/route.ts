@@ -36,7 +36,7 @@ export const POST = route(async (req, { params, user }) => {
   // Copie reçue et tentative close tout de suite (réponse rapide, même quand 600 copies arrivent ensemble)
   await sql`
     update exam_attempts set
-      client_copy_at = now(), last_sync_at = now(), late_seconds = coalesce(${late}, late_seconds),
+      client_copy_at = now(), late_seconds = coalesce(${late}, late_seconds),
       status = case when status = 'in_progress' then 'submitted' else status end,
       submitted_at = coalesce(submitted_at, now()), submit_reason = coalesce(submit_reason, ${d.reason})
     where id = ${params.id}`;

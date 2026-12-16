@@ -217,6 +217,8 @@ export default function SurveillanceIaPage() {
 
     const step = () => {
       const now = performance.now();
+      // Vidéo mise en pause par le navigateur (mobile, économie d'énergie) : on la relance
+      if (v.paused && v.srcObject) void v.play().catch(() => {});
       if (v.readyState >= 2 && v.videoWidth) {
         if (c.width !== v.videoWidth) {
           c.width = v.videoWidth;
@@ -333,6 +335,18 @@ export default function SurveillanceIaPage() {
 
   useEffect(() => stop, [stop]);
 
+  // Moteur et modèles chargés dès l'ouverture de la page : « Démarrer » répond tout de suite
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let off = false;
+    loadProctorModels()
+      .then(() => !off && setReady(true))
+      .catch(() => {});
+    return () => {
+      off = true;
+    };
+  }, []);
+
   useEffect(() => {
     const onFs = () => setFullscreen(document.fullscreenElement === wrapRef.current);
     document.addEventListener("fullscreenchange", onFs);
@@ -411,7 +425,8 @@ export default function SurveillanceIaPage() {
               flash ? "ring-red-500" : activeStates.length && running ? "ring-amber-400/70" : "ring-transparent"
             )}
           >
-            <video ref={videoRef} muted playsInline className="hidden" />
+            {/* Vidéo source : présente dans la page (1 px) car une vidéo masquée (display:none) se fige sur mobile */}
+            <video ref={videoRef} muted playsInline aria-hidden className="pointer-events-none absolute h-px w-px opacity-[0.01]" />
             <canvas ref={canvasRef} className={cn("h-full w-full object-contain", !running && "hidden")} />
 
             {!running && (
@@ -426,7 +441,7 @@ export default function SurveillanceIaPage() {
                     <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-white/10">
                       {status === "error" ? <CameraOff className="h-7 w-7 text-red-400" /> : <Camera className="h-7 w-7" />}
                     </span>
-                    <p className="mt-4 text-lg font-semibold">{status === "error" ? "La démo n'a pas pu démarrer" : "Prêt pour la démonstration"}</p>
+                    <p className="mt-4 text-lg font-semibold">{status === "error" ? "La démo n'a pas pu démarrer" : ready ? "Prêt pour la démonstration" : "Préparation des modèles IA…"}</p>
                     <p className="mt-1 text-sm text-white/70">
                       {error ?? "Placez-vous face à la caméra, puis essayez : tourner la tête, sortir du champ, montrer un téléphone ou un livre, faire entrer une deuxième personne."}
                     </p>

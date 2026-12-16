@@ -10,7 +10,6 @@ const schema = z.object({
   students: z.number().int().min(1).max(3000),
   ramp: z.number().min(0).max(600).default(30),
   duration: z.number().min(5).max(1800).default(120),
-  sync: z.number().min(5).max(300).default(30),
   spread: z.number().min(0).max(120).default(10),
 });
 

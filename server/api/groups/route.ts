@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { route, body, bad, assertCourse, managedCourseIds, searchParams, uuid } from "@/lib/api";
+import { route, bad, assertCourse, managedCourseIds, searchParams, uuid } from "@/lib/api";
+import type { SessionUser } from "@/lib/auth";
 import { sql, logActivity } from "@/lib/db";
 import { groupNames, orderPeople, splitIntoGroups, type Person } from "@/lib/groups-shared";
 import { emitGroups, notifyMany } from "@/lib/groups";
@@ -14,7 +15,8 @@ export const GET = route(async (req, { user }) => {
   if (user.role === "student" || p.get("mine")) {
     const rows = await sql`
       select g.id, g.name, gp.id as grouping_id, gp.title as grouping_title, c.id as course_id, c.code as course_code, c.name as course_name, c.color as course_color,
-        case when g.leader_id = ${user.id} then 'leader' when g.deputy_id = ${user.id} then 'deputy' when g.secretary_id = ${user.id} then 'secretary' else 'member' end as my_role,
+        case when g.leader_id = ${user.id} then 'leader' when g.secretary_id = ${user.id} then 'secretary' when g.secretary2_id = ${user.id} then 'secretary2' else 'member' end as my_role,
+        gp.mode, m.changes,
         (select count(*)::int from work_group_members x where x.group_id = g.id) as members,
         (select full_name from users where id = g.leader_id) as leader_name,
         (select json_build_object('id', mt.id, 'title', mt.title, 'starts_at', mt.starts_at, 'location', mt.location)
@@ -34,7 +36,7 @@ export const GET = route(async (req, { user }) => {
   if (courses && !courses.length) return [];
   const courseId = p.get("course_id");
   return sql`
-    select gp.id, gp.title, gp.description, gp.group_size, gp.name_pattern, gp.skip, gp.is_published, gp.created_at, gp.assessment_id,
+    select gp.id, gp.title, gp.description, gp.group_size, gp.name_pattern, gp.skip, gp.is_published, gp.created_at, gp.assessment_id, gp.mode,
       (select count(*)::int from assessments a where a.grouping_id = gp.id) as evaluations,
       c.id as course_id, c.code as course_code, c.name as course_name, c.color as course_color,
       (select count(*)::int from work_groups g where g.grouping_id = gp.id) as groups,
@@ -49,7 +51,21 @@ export const GET = route(async (req, { user }) => {
     order by gp.created_at desc`;
 }, ["teacher", "student"]);
 
+/** Groupes en libre choix : l'enseignant crée des groupes vides, les étudiants s'y inscrivent. */
+const selfSchema = z.object({
+  mode: z.literal("self"),
+  course_id: uuid,
+  title: z.string().trim().min(1).max(160),
+  description: z.string().trim().max(2000).optional().nullable(),
+  /** Noms des groupes (un par groupe). */
+  names: z.array(z.string().trim().min(1).max(120)).min(1).max(200),
+  /** Nombre maximal de membres par groupe (facultatif). */
+  max_members: z.number().int().min(1).max(500).nullable().optional(),
+  is_published: z.boolean().default(true),
+});
+
 const createSchema = z.object({
+  mode: z.literal("auto").optional(),
   course_id: uuid,
   title: z.string().trim().min(1).max(160),
   description: z.string().trim().max(2000).optional().nullable(),
@@ -68,9 +84,11 @@ const createSchema = z.object({
   student_ids: z.array(uuid).max(5000).optional(),
 });
 
-/** Crée un groupement et répartit automatiquement les étudiants du cours. */
+/** Crée un groupement : répartition automatique des étudiants, ou groupes vides en libre choix. */
 export const POST = route(async (req, { user }) => {
-  const d = await body(req, createSchema);
+  const raw = await req.json().catch(() => ({}));
+  if (raw?.mode === "self") return createSelf(user, selfSchema.parse(raw));
+  const d = createSchema.parse(raw);
   await assertCourse(user, d.course_id);
 
   let people = (await sql`
@@ -127,3 +145,27 @@ export const POST = route(async (req, { user }) => {
   await emitGroups({ grouping_id: result.id, course_id: d.course_id, user_ids: people.map((p) => p.id) });
   return { id: result.id, groups: parts.length, students: people.length };
 }, ["teacher"]);
+
+async function createSelf(user: SessionUser, d: z.infer<typeof selfSchema>) {
+  await assertCourse(user, d.course_id);
+  const names = Array.from(new Set(d.names.map((n) => n.trim()).filter(Boolean)));
+  if (!names.length) throw bad("Donnez au moins un nom de groupe");
+  const id = await sql.begin(async (tx) => {
+    const [gp] = await tx`
+      insert into work_groupings (course_id, title, description, group_size, name_pattern, mode, is_published, created_by)
+      values (${d.course_id}, ${d.title}, ${d.description ?? null}, ${d.max_members ?? 500}, ${names[0]}, 'self', ${d.is_published}, ${user.id})
+      returning id`;
+    const rows = names.map((name, i) => ({ grouping_id: gp.id as string, name, position: i }));
+    await tx`insert into work_groups ${tx(rows, "grouping_id", "name", "position")}`;
+    return gp.id as string;
+  });
+  await logActivity(user.id, "grouping_create", "grouping", id, { course_id: d.course_id, groups: names.length, mode: "self" });
+  const students = (await sql`
+    select u.id from enrollments e join users u on u.id = e.student_id
+    where e.course_id = ${d.course_id} and u.role = 'student' and u.is_active`).map((r) => r.id as string);
+  if (d.is_published) {
+    await notifyMany(students.map((sid) => ({ user_id: sid, title: `Choisissez votre groupe : ${d.title}`, body: `${names.length} groupe(s) disponible(s)`, link: "/student/groups" })));
+  }
+  await emitGroups({ grouping_id: id, course_id: d.course_id, user_ids: students });
+  return { id, groups: names.length, students: 0 };
+}

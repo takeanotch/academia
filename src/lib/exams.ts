@@ -146,10 +146,20 @@ export async function pushGrade(examId: string, studentId: string) {
   await saveGrades(e.assessment_id, [{ student_id: studentId, score: Math.min(scaled, Number(e.a_max)) }], { by: e.created_by, source: "exam" });
 }
 
+/** Entier aléatoire uniforme dans [0, n), tiré par le générateur cryptographique (sans biais). */
+function randomBelow(n: number) {
+  const max = Math.floor(0x100000000 / n) * n;
+  const buf = new Uint32Array(1);
+  do crypto.getRandomValues(buf);
+  while (buf[0] >= max);
+  return buf[0] % n;
+}
+
+/** Mélange de Fisher-Yates avec un hasard cryptographique : chaque ordre a exactement la même chance. */
 export function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = randomBelow(i + 1);
     [a[i], a[j]] = [a[j], a[i]];
   }
   return a;

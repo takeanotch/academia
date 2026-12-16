@@ -9,7 +9,6 @@ export interface LoadOpts {
   students: number;
   ramp: number; // s : étalement des arrivées
   duration: number; // s : durée avant le dépôt
-  sync: number; // s : intervalle des copies de secours
   spread: number; // s : étalement des dépôts
   baseUrl?: string;
   exam?: string; // test existant (sinon un test de démo est créé)
@@ -179,14 +178,7 @@ async function student(base: string, examId: string, name: string, loginAt: numb
     const load = await call(base, "GET /api/attempts/:id", "GET", `/api/attempts/${attemptId}`, cookie);
     const qs: any[] = load.data?.questions ?? load.data?.data?.questions ?? [];
     const answers = qs.map((q) => ({ question_id: q.id as string, answer: Array.isArray(q.options) && q.options.length ? [q.options[0].id as string] : "Réponse du test de charge" }));
-    let next = Date.now() + state.opts!.sync * 1000 * (0.5 + Math.random());
-    while (next < submitAt && !stopFlag) {
-      await sleep(next - Date.now());
-      if (stopFlag) return;
-      await net();
-      await call(base, "POST /api/attempts/:id/sync", "POST", `/api/attempts/${attemptId}/sync`, cookie, { answers, events: [{ type: "focus_lost", at: Date.now() }] });
-      next += state.opts!.sync * 1000;
-    }
+    // Pendant le test, tout reste dans le navigateur : aucune requête jusqu'au dépôt
     await sleep(Math.max(0, submitAt - Date.now()));
     if (stopFlag) return;
     await net();

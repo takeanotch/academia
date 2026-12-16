@@ -41,7 +41,7 @@ type Group = {
   name: string;
   position: number;
   leader_id: string | null;
-  deputy_id: string | null;
+  secretary2_id: string | null;
   secretary_id: string | null;
   messages: number;
   meetings: number;
@@ -108,11 +108,11 @@ export default function GroupingPage({ params }: { params: Promise<{ id: string 
           if (x.id !== g.id) return x;
           const n = { ...x };
           if (!role) {
-            if (cur === "deputy") n.deputy_id = null;
+            if (cur === "secretary2") n.secretary2_id = null;
             if (cur === "secretary") n.secretary_id = null;
             return n;
           }
-          if (n.deputy_id === m.id) n.deputy_id = null;
+          if (n.secretary2_id === m.id) n.secretary2_id = null;
           if (n.secretary_id === m.id) n.secretary_id = null;
           n[`${role}_id`] = m.id;
           return n;
@@ -132,7 +132,7 @@ export default function GroupingPage({ params }: { params: Promise<{ id: string 
       const rows = data.groups.flatMap((g) =>
         g.members
           .slice()
-          .sort((a, b) => ["leader", "deputy", "secretary", null].indexOf(roleOf(g, a.id)) - ["leader", "deputy", "secretary", null].indexOf(roleOf(g, b.id)))
+          .sort((a, b) => ["leader", "secretary", "secretary2", null].indexOf(roleOf(g, a.id)) - ["leader", "secretary", "secretary2", null].indexOf(roleOf(g, b.id)))
           .map((m, i) => {
             const r = roleOf(g, m.id);
             const notes = data.evaluations.map((e) => {
@@ -160,11 +160,11 @@ export default function GroupingPage({ params }: { params: Promise<{ id: string 
       });
       // Une feuille récapitulative : bureau de chaque groupe
       const ws = wb.addWorksheet("Bureau");
-      ws.addRow(["Groupe", "Membres", "Chef", "Sous-chef", "Secrétaire"]);
+      ws.addRow(["Groupe", "Membres", "Chef de groupe", "Secrétaire 1", "Secrétaire 2"]);
       ws.getRow(1).font = { bold: true };
       for (let i = 1; i <= 5; i++) ws.getRow(1).getCell(i).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE5E7EB" } };
       const name = (g: Group, k: string | null) => g.members.find((m) => m.id === k)?.full_name ?? "";
-      data.groups.forEach((g) => ws.addRow([g.name, g.members.length, name(g, g.leader_id), name(g, g.deputy_id), name(g, g.secretary_id)]));
+      data.groups.forEach((g) => ws.addRow([g.name, g.members.length, name(g, g.leader_id), name(g, g.secretary_id), name(g, g.secretary2_id)]));
       ws.columns.forEach((c, i) => (c.width = i === 1 ? 10 : 30));
       gridLines(ws, 1, data.groups.length + 1, 5);
       await downloadWorkbook(wb, `Groupes - ${gp.course_code} - ${gp.title}`.replace(/[\\/:*?"<>|]/g, "-"));
@@ -373,7 +373,7 @@ export default function GroupingPage({ params }: { params: Promise<{ id: string 
                         {(close) => (
                           <>
                             <MenuLabel>Rôle dans le groupe</MenuLabel>
-                            {(["leader", "deputy", "secretary"] as const).map((k) => (
+                            {(["leader", "secretary", "secretary2"] as const).map((k) => (
                               <MenuItem key={k} active={r === k} disabled={r === k || (r === "leader" && k !== "leader")} onClick={() => (close(), setRole(g, m, k))}>
                                 Nommer {ROLE_LABEL[k].toLowerCase()}
                               </MenuItem>
@@ -413,9 +413,9 @@ export default function GroupingPage({ params }: { params: Promise<{ id: string 
                   );
                 })}
               </ul>
-              {!g.deputy_id || !g.secretary_id ? (
+              {!g.secretary2_id || !g.secretary_id ? (
                 <div className="border-t border-line bg-subtle px-4 py-2 text-xs text-muted">
-                  {!g.deputy_id && !g.secretary_id ? "Sous-chef et secrétaire à désigner" : !g.deputy_id ? "Sous-chef à désigner" : "Secrétaire à désigner"} (menu ⋮ d&apos;un membre)
+                  {!g.secretary_id && !g.secretary2_id ? "Secrétaires 1 et 2 à désigner" : !g.secretary_id ? "Secrétaire 1 à désigner" : "Secrétaire 2 à désigner"} (menu ⋮ d&apos;un membre)
                 </div>
               ) : null}
             </Card>

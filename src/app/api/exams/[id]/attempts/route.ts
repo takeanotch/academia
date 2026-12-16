@@ -1,7 +1,7 @@
 import { route, assertCourse, notFound } from "@/lib/api";
 import { sql } from "@/lib/db";
 import { publicUrl } from "@/lib/storage";
-import { enforceDeadline } from "@/lib/attempts";
+import { enforceDeadline, gradeIfNeeded } from "@/lib/attempts";
 
 /** Liste des copies (temps réel côté enseignant). */
 export const GET = route(async (_req, { params, user }) => {
@@ -11,9 +11,12 @@ export const GET = route(async (_req, { params, user }) => {
   // Clôture des tentatives expirées
   const expired = await sql`select id, status, deadline_at from exam_attempts where exam_id = ${params.id} and status = 'in_progress' and deadline_at < now() - interval '30 seconds'`;
   for (const x of expired) await enforceDeadline(x as never);
+  // Copies déposées pendant un pic et pas encore corrigées
+  const ungraded = await sql`select id, status, max_score, submit_reason from exam_attempts where exam_id = ${params.id} and status = 'submitted' and max_score is null limit 50`;
+  for (const x of ungraded) await gradeIfNeeded(x as never);
   const rows = await sql`
     select a.id, a.attempt_no, a.status, a.started_at, a.submitted_at, a.deadline_at, a.score, a.max_score, a.auto_score, a.manual_score,
-           a.violations, a.submit_reason, a.late_seconds, a.last_sync_at, a.graded_at,
+           a.violations, a.submit_reason, a.late_seconds, a.graded_at,
            u.id as student_id, u.full_name, u.matricule, u.email, u.avatar_path, u.last_seen_at,
            (select count(*)::int from exam_answers x where x.attempt_id = a.id and (x.answer is not null or x.file_path is not null)) as answered,
            (select count(*)::int from attempt_events ev where ev.attempt_id = a.id and ev.snapshot_path is not null) as snapshots

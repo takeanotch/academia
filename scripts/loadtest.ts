@@ -8,7 +8,7 @@
  *   --jitter 800                  latence réseau de chaque étudiant : 0 à 800 ms en plus avant chaque requête
  */
 import { sql } from "../src/lib/db";
-import { cleanupLoadTest, getLoadState, runLoadTest } from "../server/loadtest";
+import { cleanupLoadTest, getLoadState, runLoadTest } from "../src/lib/loadtest";
 
 const args = process.argv.slice(2);
 const opt = (n: string, d: string) => {

@@ -1,3 +1,4 @@
+import { withOptionImages } from "@/lib/attempts";
 import { route, body, assertCourse, notFound, forbidden, defined } from "@/lib/api";
 import { sql, logActivity } from "@/lib/db";
 import { emit } from "@/lib/realtime-server";
@@ -52,7 +53,11 @@ export const GET = route(async (_req, { params, user }) => {
   await assertCourse(user, e.course_id);
   const questions = await sql`select * from exam_questions where exam_id = ${params.id} order by position, created_at`;
   const qs = await Promise.all(
-    questions.map(async (q) => ({ ...q, attachment_url: q.attachment_path ? await signedUrl(q.attachment_path, 3600).catch(() => null) : null }))
+    questions.map(async (q) => ({
+      ...q,
+      options: await withOptionImages(q.options, 3600),
+      attachment_url: q.attachment_path ? await signedUrl(q.attachment_path, 3600).catch(() => null) : null,
+    }))
   );
   return { ...e, questions: qs, attachments: await attachments(params.id) };
 });

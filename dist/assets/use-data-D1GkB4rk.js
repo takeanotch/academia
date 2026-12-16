@@ -1,0 +1,1 @@
+import{e}from"./index-C33xBoQ7.js";function i(s){return e("/api/courses",{live:["courses"]})}function n(){return e("/api/categories",{live:["settings"]})}function t(s){return e(s?`/api/courses/${s}/assessments`:null,{live:["assessments","grades"],when:r=>!r.course_id||r.course_id===s})}export{t as a,n as b,i as u};

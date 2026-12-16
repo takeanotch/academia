@@ -21,10 +21,10 @@ function localDate(d: Date, tz?: string) {
   }
 }
 
-/** Convocation d'une rencontre (chef, sous-chef ou enseignant). */
+/** Nouveau rendez-vous (chef, secrétaire 1 ou 2, enseignant) : notification à tous les membres. */
 export const POST = route(async (req, { user, params }) => {
   const a = await groupAccess(user, params.id);
-  if (!a.canMeet) throw forbidden("Seul le chef de groupe (ou son sous-chef) peut convoquer une rencontre");
+  if (!a.canMeet) throw forbidden("Seuls le chef et les secrétaires du groupe peuvent fixer un rendez-vous");
   const d = await body(req, meetingSchema);
   const at = new Date(d.starts_at);
   if (Number.isNaN(+at)) throw bad("Date invalide");
@@ -34,13 +34,12 @@ export const POST = route(async (req, { user, params }) => {
     insert into work_group_meetings (group_id, title, starts_at, duration_minutes, location, note, created_by)
     values (${g.id}, ${d.title}, ${at}, ${d.duration_minutes}, ${d.location || null}, ${d.note || null}, ${user.id})
     returning id`;
-  // Le convocateur est présent d'office
   const members = await sql`select student_id from work_group_members where group_id = ${g.id} and student_id <> ${user.id}`;
   await notifyMany(
     members.map((x) => ({
       user_id: x.student_id as string,
       type: "meeting",
-      title: `Rencontre convoquée · ${g.name}`,
+      title: `Nouveau rendez-vous · ${g.name}`,
       body: `${d.title} — ${localDate(at, d.tz)}${d.location ? ` · ${d.location}` : ""}`,
       link: `/groups/${g.id}`,
     }))

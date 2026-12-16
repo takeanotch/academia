@@ -98,6 +98,10 @@ const typing = () => {
   return !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable);
 };
 
+/** Que faire quand la caméra a été refusée (le navigateur ne redemande pas tant qu'on n'a pas changé le réglage) */
+const CAMERA_HELP =
+  "Autorisez la caméra : touchez le cadenas (ou « Aa » sur iPhone) à gauche de l'adresse du site → Caméra → Autoriser. Sur iPhone, vérifiez aussi Réglages → Safari → Caméra.";
+
 const VIOLATION_LABEL: Record<string, string> = {
   copy: "Copie interdite",
   cut: "Copie interdite",
@@ -1094,6 +1098,16 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
             </section>
           )}
 
+          {settings.camera && camState === "denied" && (
+            <div className="mt-8 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
+              <p className="flex items-center gap-2 font-medium">
+                <CameraOff className="h-4 w-4 shrink-0" /> La caméra est bloquée
+              </p>
+              <p className="mt-1">{CAMERA_HELP}</p>
+              <p className="mt-1">Puis touchez à nouveau « {answeredCount ? "Reprendre" : "Commencer"} le test » : l&apos;autorisation sera redemandée.</p>
+            </div>
+          )}
+
           {needAi && (
             <p
               className={cn(
@@ -1340,7 +1354,16 @@ export function TakeExam({ attemptId, studentName }: { attemptId: string; studen
       )}
 
       {settings.camera && camState !== "off" && (
-        <SelfView attach={attachVideo} camOn={camState === "on"} show={selfView} onToggle={toggleSelfView} ai={settings.ai_proctoring ? aiStatus : null} />
+        <SelfView
+          attach={attachVideo}
+          camOn={camState === "on"}
+          show={selfView}
+          onToggle={toggleSelfView}
+          ai={settings.ai_proctoring ? aiStatus : null}
+          onRetry={async () => {
+            if (!(await startCamera())) toast.error("Caméra toujours bloquée", CAMERA_HELP);
+          }}
+        />
       )}
 
       {/* Tentative de triche : cadre rouge autour de l'écran + fenêtre d'avertissement */}
@@ -1423,7 +1446,9 @@ function SelfView({
   show,
   onToggle,
   ai,
+  onRetry,
 }: {
+  onRetry: () => void;
   attach: (el: HTMLVideoElement | null) => void;
   camOn: boolean;
   show: boolean;
@@ -1440,9 +1465,10 @@ function SelfView({
             {camOn ? (
               <video ref={attach} muted playsInline autoPlay onClick={() => setLeft((x) => !x)} className="h-full w-full -scale-x-100 cursor-pointer object-cover" title="Changer de coin" />
             ) : (
-              <div className="grid h-full place-items-center text-red-400">
-                <CameraOff className="h-6 w-6" />
-              </div>
+              <button onClick={onRetry} className="flex h-full w-full flex-col items-center justify-center gap-1 px-2 text-center text-[11px] font-medium text-white">
+                <CameraOff className="h-5 w-5 text-red-400" />
+                Réactiver la caméra
+              </button>
             )}
           </div>
           <div className="absolute inset-x-0 top-0 flex items-center gap-1 bg-gradient-to-b from-black/60 to-transparent px-1.5 pb-3 pt-1 text-[10px] font-medium text-white">
@@ -1460,7 +1486,7 @@ function SelfView({
           title="Voir mon visage"
         >
           <span className={cn("h-2 w-2 rounded-full", camOn ? "animate-pulse bg-red-500" : "bg-slate-400")} />
-          <Eye className="h-3.5 w-3.5" /> Voir mon visage
+          <Eye className="h-3.5 w-3.5" /> {camOn ? "Voir mon visage" : "Caméra coupée"}
           {/* Vidéo réduite mais présente : la surveillance continue */}
           {camOn && <video ref={attach} muted playsInline autoPlay aria-hidden className="pointer-events-none h-px w-px opacity-[0.01]" />}
         </button>

@@ -33,7 +33,7 @@ export const DELETE = route(async (req, { user, params }) => {
   const sid = uuid.parse(searchParams(req).get("student_id"));
   const g = a.group;
   const left = await sql`select count(*)::int as n from work_group_members where group_id = ${g.id}`;
-  if (left[0].n <= 1) throw bad("Un groupe doit garder au moins un membre (son chef). Supprimez plutôt le groupement.");
+  if (left[0].n <= 1 && g.grouping_mode !== "self") throw bad("Un groupe doit garder au moins un membre (son chef). Supprimez plutôt le groupement.");
   await sql`delete from work_group_members where group_id = ${g.id} and student_id = ${sid}`;
   await fixRoles([g.id as string]);
   await emitGroups({ grouping_id: g.grouping_id, group_ids: [g.id], course_id: g.course_id, user_ids: [sid] });

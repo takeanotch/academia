@@ -1,0 +1,1 @@
+import{aw as s,j as a,P as r,ax as t,ay as n}from"./index-C33xBoQ7.js";function u(){const{loading:o,user:e}=s();return o?a.jsx(r,{}):a.jsx(t,{to:e?n(e.role):"/login",replace:!0})}export{u as default};

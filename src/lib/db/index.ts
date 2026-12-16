@@ -3,33 +3,16 @@ import postgres from "postgres";
 import bcrypt from "bcryptjs";
 import { SCHEMA_SQL, SCHEMA_VERSION, SEED_ADMIN } from "./schema";
 import { ensureBuckets } from "../storage";
-import { currentScope } from "../runtime-scope";
 
 type Sql = ReturnType<typeof postgres>;
 
-const g = globalThis as unknown as { __sql?: Sql; __schemaReady?: Promise<void>; __schemaOk?: boolean };
+const g = globalThis as unknown as { __sql?: Sql; __schemaReady?: Promise<void> };
 
 function createSql(): Sql {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL manquant : ajoutez la chaîne de connexion Supabase dans .env.local");
   const isLocal = /localhost|127\.0\.0\.1/.test(url);
   const serverless = Boolean(process.env.VERCEL);
-  // Cloudflare Workers + Hyperdrive : connexion propre à la requête, Hyperdrive fait le pool et le TLS
-  if (currentScope()) {
-    const hyper = process.env.DB_HYPERDRIVE === "1";
-    return postgres(url, {
-      ssl: hyper || isLocal ? false : "require",
-      // Sans Hyperdrive (connexion directe au pooler Neon) : une seule connexion par requête,
-      // chaque ouverture coûte une poignée de main TLS
-      max: Number(process.env.DB_POOL_MAX || (hyper ? 5 : 1)),
-      fetch_types: false,
-      prepare: false,
-      connect_timeout: 10,
-      transform: { undefined: null },
-      types: { numeric: { to: 1700, from: [1700], serialize: (x: number) => String(x), parse: (x: string) => Number(x) } },
-      onnotice: () => {},
-    });
-  }
   if (serverless && /pooler\.supabase\.com:5432/.test(url)) {
     console.warn(
       "[db] Vercel : DATABASE_URL utilise le « Session pooler » (port 5432), limité en connexions. " +
@@ -87,12 +70,6 @@ export async function withDbRetry<T>(fn: () => Promise<T>, tries = 3): Promise<T
 
 /** Connexion créée au premier usage (et non à l'import : le build Vercel n'a pas besoin de la base). */
 function getSql(): Sql {
-  const sc = currentScope();
-  if (sc) {
-    let x = sc.data.get("sql") as Sql | undefined;
-    if (!x) sc.data.set("sql", (x = createSql()));
-    return x;
-  }
   return g.__sql ?? (g.__sql = createSql());
 }
 
@@ -193,13 +170,6 @@ async function seedAdmin() {
 
 /** À appeler avant toute requête : crée/migre le schéma une seule fois par processus. */
 export function ensureSchema(): Promise<void> {
-  // Workers : une promesse ne peut pas être partagée entre requêtes ; on retient seulement le succès
-  if (currentScope()) {
-    if (g.__schemaOk) return Promise.resolve();
-    return withDbRetry(runSchema).then(() => {
-      g.__schemaOk = true;
-    });
-  }
   if (!g.__schemaReady) {
     g.__schemaReady = withDbRetry(runSchema).catch((e) => {
       g.__schemaReady = undefined;

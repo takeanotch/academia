@@ -1,6 +1,6 @@
 /* Academia — service worker : notifications push + cache de l'application (rechargement possible sans réseau) */
-const CACHE = "academia-app-v1";
-const STATIC = /^\/(assets|mediapipe|brand|apps)\//; // fichiers versionnés ou statiques (jamais les modules du serveur de développement)
+const CACHE = "academia-app-v2";
+const STATIC = /^\/(_next\/static|mediapipe|brand|apps)\//; // fichiers versionnés ou statiques (Next.js : /_next/static)
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) =>
@@ -12,17 +12,18 @@ self.addEventListener("activate", (event) =>
   )
 );
 
-/** Réseau d'abord (avec délai), cache en secours : la page d'application (index.html) pour toute navigation. */
+/** Réseau d'abord (avec délai), cache en secours : chaque page est gardée sous sa propre adresse. */
 async function navigate(request) {
   const cache = await caches.open(CACHE);
+  const key = new URL(request.url).pathname;
   try {
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 6000);
     const res = await fetch(request, { signal: ctrl.signal }).finally(() => clearTimeout(t));
-    if (res.ok && (res.headers.get("content-type") || "").includes("text/html")) cache.put("/index.html", res.clone());
+    if (res.ok && (res.headers.get("content-type") || "").includes("text/html")) cache.put(key, res.clone());
     return res;
   } catch {
-    return (await cache.match("/index.html")) || Response.error();
+    return (await cache.match(key)) || Response.error();
   }
 }
 

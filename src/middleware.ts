@@ -10,6 +10,7 @@ const RULES: { prefix: string; roles: Role[] }[] = [
   { prefix: "/dashboard/settings", roles: ["admin"] },
   { prefix: "/dashboard/features", roles: ["admin"] },
   { prefix: "/dashboard/surveillance-ia", roles: ["admin"] },
+  { prefix: "/dashboard/monitoring", roles: ["admin"] },
   { prefix: "/dashboard/apps", roles: ["admin"] },
   { prefix: "/dashboard", roles: ["admin", "teacher"] },
   { prefix: "/student", roles: ["admin", "student"] },

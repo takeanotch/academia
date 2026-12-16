@@ -1,6 +1,6 @@
 import { route } from "@/lib/api";
 import { sql } from "@/lib/db";
-import { enforceDeadline, loadAttempt, resultsVisible, seededShuffle } from "@/lib/attempts";
+import { AI_EVENT_TYPES, VIOLATION_TYPES, enforceDeadline, gradeIfNeeded, loadAttempt, resultsVisible, seededShuffle, withOptionImages } from "@/lib/attempts";
 import { signedUrl } from "@/lib/storage";
 
 export const GET = route(async (_req, { params, user }) => {
@@ -8,6 +8,7 @@ export const GET = route(async (_req, { params, user }) => {
   let { a } = loaded;
   const { isStaff } = loaded;
   if (a.status === "in_progress" && (await enforceDeadline(a))) a = (await loadAttempt(params.id, user)).a;
+  else if (await gradeIfNeeded(a)) a = (await loadAttempt(params.id, user)).a;
 
   const questions = await sql`select * from exam_questions where exam_id = ${a.exam_id} order by position`;
   const answers = await sql`select question_id, answer, file_name, file_path, is_correct, auto_points, manual_points, feedback from exam_answers where attempt_id = ${params.id}`;
@@ -25,7 +26,7 @@ export const GET = route(async (_req, { params, user }) => {
   const qs = await Promise.all(
     ordered.map(async (q) => {
       const ans = byQ.get(q.id);
-      const opts = q.options as { id: string; label: string }[];
+      const opts = await withOptionImages(q.options as { id: string; label: string; image?: string | null }[], 3 * 3600);
       return {
         id: q.id,
         type: q.type,
@@ -75,10 +76,18 @@ export const GET = route(async (_req, { params, user }) => {
     score: showResults ? a.score : null,
     max_score: a.max_score ?? qs.reduce((s, q) => s + q.points, 0),
   };
-  if (!isStaff) return base;
+  if (!isStaff) {
+    if (!submitted) return base;
+    // Copie déposée : l'étudiant voit sa cote et ses infractions, jamais les questions ni les réponses
+    const incidents = await sql`
+      select type, detail, created_at from attempt_events
+      where attempt_id = ${params.id} and type in ${sql([...VIOLATION_TYPES, ...[...AI_EVENT_TYPES].filter((t) => t !== "ai_evidence" && t !== "ai_unavailable")])}
+      order by created_at`;
+    return { ...base, questions: [], incidents };
+  }
 
   const [student] = await sql`select id, full_name, matricule, email, avatar_path from users where id = ${a.student_id}`;
   const events = await sql`select id, type, detail, snapshot_path, created_at from attempt_events where attempt_id = ${params.id} order by created_at`;
   const ev = await Promise.all(events.map(async (e) => ({ ...e, snapshot_url: e.snapshot_path ? await signedUrl(e.snapshot_path, 3600).catch(() => null) : null })));
-  return { ...base, student, events: ev, last_sync_at: a.last_sync_at ?? null, auto_score: a.auto_score, manual_score: a.manual_score, ip: a.ip, user_agent: a.user_agent };
+  return { ...base, student, events: ev, auto_score: a.auto_score, manual_score: a.manual_score, ip: a.ip, user_agent: a.user_agent };
 });

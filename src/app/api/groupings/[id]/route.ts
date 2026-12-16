@@ -10,7 +10,7 @@ export const GET = route(async (_req, { user, params }) => {
   // Lectures en parallèle
   const [groups, unassigned, evaluations] = await Promise.all([
     sql`
-      select g.id, g.name, g.position, g.leader_id, g.deputy_id, g.secretary_id,
+      select g.id, g.name, g.position, g.leader_id, g.secretary2_id, g.secretary_id,
         (select count(*)::int from work_group_messages ms where ms.group_id = g.id) as messages,
         (select count(*)::int from work_group_meetings mt where mt.group_id = g.id and mt.status <> 'cancelled') as meetings,
         (select min(mt.starts_at) from work_group_meetings mt where mt.group_id = g.id and mt.status = 'planned' and mt.starts_at > now()) as next_meeting_at

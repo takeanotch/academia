@@ -1,14 +1,10 @@
 import { z } from "zod";
-import { route, body, bad, forbidden, notFound, uuid } from "@/lib/api";
+import { route, body, bad, forbidden, notFound } from "@/lib/api";
 import { sql } from "@/lib/db";
 import { emitGroups, groupAccess, notifyMany } from "@/lib/groups";
 
 const patchSchema = z.object({
-  // Réponse d'un membre à la convocation
-  rsvp: z.enum(["yes", "no", "maybe"]).optional(),
-  // Appel (chef, secrétaire, enseignant)
-  attendance: z.array(z.object({ student_id: uuid, present: z.boolean().nullable() })).max(500).optional(),
-  // Modification (chef, sous-chef, enseignant)
+  // Modification (bureau du groupe ou enseignant)
   title: z.string().trim().min(1).max(160).optional(),
   starts_at: z.string().min(1).optional(),
   duration_minutes: z.number().int().min(5).max(1440).optional(),
@@ -33,30 +29,9 @@ export const PATCH = route(async (req, { user, params }) => {
   if (!mt) throw notFound("Rencontre introuvable");
   const d = await body(req, patchSchema);
 
-  if (d.rsvp) {
-    if (!a.role) throw forbidden("Seuls les membres du groupe peuvent répondre");
-    if (mt.status !== "planned") throw bad("Cette rencontre n'est plus ouverte");
-    await sql`
-      insert into work_group_attendance (meeting_id, student_id, rsvp) values (${mt.id}, ${user.id}, ${d.rsvp})
-      on conflict (meeting_id, student_id) do update set rsvp = excluded.rsvp, updated_at = now()`;
-  }
-
-  if (d.attendance) {
-    if (!a.canCall) throw forbidden("Seuls le chef, le sous-chef et l'enseignant font l'appel");
-    const members = new Set((await sql`select student_id from work_group_members where group_id = ${g.id}`).map((r) => r.student_id as string));
-    const rows = d.attendance.filter((x) => members.has(x.student_id)).map((x) => ({ meeting_id: mt.id as string, student_id: x.student_id, present: x.present }));
-    if (rows.length) {
-      await sql`
-        insert into work_group_attendance ${sql(rows, "meeting_id", "student_id", "present")}
-        on conflict (meeting_id, student_id) do update set present = excluded.present, updated_at = now()`;
-    }
-  }
-
   const edits = d.title !== undefined || d.starts_at !== undefined || d.duration_minutes !== undefined || d.location !== undefined || d.note !== undefined || d.status !== undefined;
   if (edits) {
-    // Clôturer après l'appel : autorisé à qui fait l'appel ; le reste au chef / sous-chef / enseignant
-    const onlyDone = d.status === "done" && d.title === undefined && d.starts_at === undefined && d.duration_minutes === undefined && d.location === undefined && d.note === undefined;
-    if (!(a.canMeet || (onlyDone && a.canCall))) throw forbidden("Seul le chef de groupe peut modifier la rencontre");
+    if (!a.canMeet) throw forbidden("Seuls le chef et les secrétaires du groupe peuvent modifier le rendez-vous");
     const at = d.starts_at ? new Date(d.starts_at) : null;
     if (at && Number.isNaN(+at)) throw bad("Date invalide");
     await sql`
@@ -76,7 +51,7 @@ export const PATCH = route(async (req, { user, params }) => {
         members.map((x) => ({
           user_id: x.student_id as string,
           type: "meeting",
-          title: d.status === "cancelled" ? `Rencontre annulée · ${g.name}` : `Rencontre déplacée · ${g.name}`,
+          title: d.status === "cancelled" ? `Rendez-vous annulé · ${g.name}` : `Rendez-vous déplacé · ${g.name}`,
           body: d.status === "cancelled" ? (d.title ?? mt.title) : `${d.title ?? mt.title} — ${localDate(at!, d.tz)}`,
           link: `/groups/${g.id}`,
         }))

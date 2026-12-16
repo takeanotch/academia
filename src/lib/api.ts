@@ -1,4 +1,5 @@
 import "server-only";
+import { measure } from "./metrics";
 import { NextResponse, type NextRequest } from "next/server";
 import { z, ZodError, type ZodTypeAny } from "zod";
 import { ensureSchema, isDbNetworkError, sql, withDbRetry } from "./db";
@@ -83,7 +84,12 @@ export function publicRoute(fn: Handler<null>) {
 
 /** Route authentifiée, avec filtrage optionnel par rôle. L'admin a accès à tout. */
 export function route(fn: Handler<SessionUser>, roles?: Role[]) {
-  return async (req: NextRequest, ctx: Ctx) => {
+  // Chaque appel est mesuré pour la page « Charge du serveur » (administrateur)
+  return (req: NextRequest, ctx: Ctx) => measure(req.method, req.nextUrl.pathname, () => handle(fn, roles, req, ctx));
+}
+
+async function handle(fn: Handler<SessionUser>, roles: Role[] | undefined, req: NextRequest, ctx: Ctx): Promise<Response> {
+  {
     try {
       await ensureSchema();
       const user = await getCurrentUser();
@@ -104,7 +110,7 @@ export function route(fn: Handler<SessionUser>, roles?: Role[]) {
     } catch (e) {
       return toResponse(e);
     }
-  };
+  }
 }
 
 export async function body<T extends ZodTypeAny>(req: Request, schema: T): Promise<z.infer<T>> {
